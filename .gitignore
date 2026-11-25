@@ -1,0 +1,22 @@
+# Orca worktree：機器專屬／可重建（不進版控）
+.venv/
+venv/
+node_modules/
+__pycache__/
+site-packages/
+*.pyc
+.pytest_cache/
+.cache/
+dist/
+build/
+obj/
+bin/
+worlds/
+target/
+.next/
+out/
+.DS_Store
+Thumbs.db
+desktop.ini
+# Claude 記憶（Orca/手機 file explorer 用；真檔在 ~/.claude）
+claude-memory
