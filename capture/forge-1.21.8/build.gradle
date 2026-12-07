@@ -10,8 +10,8 @@ plugins {
 }
 
 version = '0.2.3'
-base { archivesName = 'guju-capture-1.21.8' }
-group = 'dev.guju'
+base { archivesName = 'shadowbox-capture-1.21.8' }
+group = 'dev.shadowbox'
 
 // Mojang ships Java 21 to end users in 1.20.5+, so your mod should target Java 21.
 java.toolchain.languageVersion = JavaLanguageVersion.of(21)
@@ -25,18 +25,18 @@ minecraft {
     runs {
         configureEach {
             workingDir = layout.projectDirectory.dir('run')
-            mods { register('guju_capture') { source sourceSets.main } }
+            mods { register('shadowbox_capture') { source sourceSets.main } }
 
             systemProperty 'eventbus.api.strictRuntimeChecks', 'true'
-            systemProperty 'forge.enabledGameTestNamespaces', 'guju_capture'
+            systemProperty 'forge.enabledGameTestNamespaces', 'shadowbox_capture'
         }
 
         register('client')
 
         register('server') {
             args '--nogui'
-            if (project.hasProperty('gujuObservationRunDir')) {
-                workingDir = file(project.property('gujuObservationRunDir'))
+            if (project.hasProperty('shadowboxObservationRunDir')) {
+                workingDir = file(project.property('shadowboxObservationRunDir'))
                 jvmArgs '-Xmx2G'
             }
         }
@@ -46,7 +46,7 @@ minecraft {
         register('data') {
             workingDir = layout.projectDirectory.dir('run-data')
 
-            args '--mod', 'guju_capture', '--all', '--output', layout.projectDirectory.dir('src/generated/resources'), '--existing', layout.projectDirectory.dir('src/main/resources')
+            args '--mod', 'shadowbox_capture', '--all', '--output', layout.projectDirectory.dir('src/generated/resources'), '--existing', layout.projectDirectory.dir('src/main/resources')
         }
     }
 }
@@ -72,7 +72,7 @@ tasks.withType(JavaCompile).configureEach {
 if (project.hasProperty('captureSmoke')) {
     sourceSets.main.java.srcDir 'src/smoke/java'
     minecraft.runs.named('client') {
-        systemProperty 'guju.captureSmoke', 'true'
+        systemProperty 'shadowbox.captureSmoke', 'true'
         args '--width', '480', '--height', '270'
         jvmArgs '-Xmx2G'
     }
@@ -85,10 +85,10 @@ tasks.named('processResources') { mustRunAfter tasks.named('compileJava') }
 tasks.named('jar') { duplicatesStrategy = DuplicatesStrategy.EXCLUDE }
 
 tasks.register('observerJar', Jar) {
-    archiveBaseName = 'guju-observer-1.21.8'
+    archiveBaseName = 'shadowbox-observer-1.21.8'
     archiveVersion = ''
     from(sourceSets.main.output) {
-        include 'dev/guju/capture/GujuCapture.class', 'dev/guju/capture/ServerObservation*.class'
+        include 'dev/shadowbox/capture/ShadowboxCapture.class', 'dev/shadowbox/capture/ServerObservation*.class'
     }
     from('src/observation/resources')
     from('src/main/resources') { include 'pack.mcmeta' }
@@ -103,14 +103,14 @@ sourceSets {
 tasks.register('verifyPng', JavaExec) {
     dependsOn tasks.named('pngCheckClasses')
     classpath = sourceSets.pngCheck.runtimeClasspath
-    mainClass = 'dev.guju.capture.PngEncoderCheck'
+    mainClass = 'dev.shadowbox.capture.PngEncoderCheck'
 }
 tasks.named('check') { dependsOn tasks.named('verifyPng') }
 
 tasks.register('verifySpool', JavaExec) {
     dependsOn tasks.named('pngCheckClasses')
     classpath = sourceSets.pngCheck.runtimeClasspath
-    mainClass = 'dev.guju.capture.BinarySpoolCheck'
+    mainClass = 'dev.shadowbox.capture.BinarySpoolCheck'
     maxHeapSize = '32m'
 }
 tasks.named('check') { dependsOn tasks.named('verifySpool') }

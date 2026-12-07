@@ -1,6 +1,6 @@
 using System.Reflection;
 using Godot;
-namespace Guju.Viewer;
+namespace Shadowbox.Viewer;
 
 /// <summary>
 /// Drives the real desktop UI for a screen recording: opens 選區原況, starts 本機推算, orbits, then follows villagers.

@@ -1,6 +1,6 @@
 using Godot;
-using Guju.Core;
-namespace Guju.Viewer;
+using Shadowbox.Core;
+namespace Shadowbox.Viewer;
 
 public partial class VoxelPreview : Window
 {
@@ -119,12 +119,12 @@ public partial class VoxelPreview : Window
         _savedOverlay = overlay;
         _savedResources = resources;
         _savedOverlays = overlays?.ToArray();
-        var bot = new Button { Text = "播放假人錄製", TooltipText = "Guju Recorder（伺服器端錄製）錄下的 Epic Fight 假人演示 .jsonl" };
+        var bot = new Button { Text = "播放假人錄製", TooltipText = "Shadowbox Recorder（伺服器端錄製）錄下的 Epic Fight 假人演示 .jsonl" };
         actions.AddChild(bot);
         var botDialog = new FileDialog
         {
             FileMode = FileDialog.FileModeEnum.OpenFile, Access = FileDialog.AccessEnum.Filesystem,
-            Filters = ["*.jsonl ; Guju Recorder 錄製檔"], UseNativeDialog = true, Title = "選擇假人錄製檔"
+            Filters = ["*.jsonl ; Shadowbox Recorder 錄製檔"], UseNativeDialog = true, Title = "選擇假人錄製檔"
         };
         AddChild(botDialog);
         bot.Pressed += () => botDialog.PopupCenteredRatio(.75f);
@@ -143,7 +143,7 @@ public partial class VoxelPreview : Window
         var dialog = new FileDialog
         {
             FileMode = FileDialog.FileModeEnum.OpenFile, Access = FileDialog.AccessEnum.Filesystem,
-            Filters = ["guju-observation.json ; Minecraft 即時觀測"], UseNativeDialog = true,
+            Filters = ["shadowbox-observation.json, guju-observation.json ; Minecraft 即時觀測"], UseNativeDialog = true,
             Title = "選擇世界副本的即時觀測檔"
         };
         AddChild(dialog);
@@ -356,7 +356,7 @@ public partial class VoxelPreview : Window
     public ActorReplay? ActorReplay => _actorReplay;
 
     /// <summary>
-    /// Plays a bot recorded by Guju Recorder inside the open 選區原況. A recording made at a place inside the
+    /// Plays a bot recorded by Shadowbox Recorder inside the open 選區原況. A recording made at a place inside the
     /// selection keeps its coordinates; one made elsewhere (a flat test world) is put on the nearest level, dry spot
     /// to the selection's centre that has room for the bot's whole recorded path. Needs the Epic Fight JAR among the
     /// mods/resource packs for its biped mesh and weapon models.
@@ -407,7 +407,7 @@ public partial class VoxelPreview : Window
         OpenMesh(new ArrayMesh(),$"遊戲內擷取 · Minecraft {capture.Manifest.Source.MinecraftVersion} · {capture.Manifest.Source.Loader}",
             (capture.Manifest.Coverage.Complete?"擷取器回報完整":"擷取器回報部分支援")+$" · {capture.Manifest.FrameCount} 幀"+(capture.Manifest.RequestedFps>0?$" · 目標 {capture.Manifest.RequestedFps:0.#} FPS／實際 {capture.Manifest.ActualSamplesPerSecond:0.#} 幀每秒":"")+"\n"+string.Join("；",capture.Manifest.Coverage.Warnings.Take(3)),null,root);
     }
-    // Guju GLBs encode frame switching with tiny scales for portability. In the viewer,
+    // Shadowbox GLBs encode frame switching with tiny scales for portability. In the viewer,
     // switch visibility instead so hidden frames do not all consume draw calls.
     private static void UseFrameVisibility(Node3D root,CaptureManifest manifest)
     {
@@ -445,7 +445,7 @@ public partial class VoxelPreview : Window
     }
     public void OpenMesh(ArrayMesh mesh,string description,string notes="簡化實心方塊與示意色；不含原版材質、精細形狀或生物。",IReadOnlyList<ArrayMesh>? additionalMeshes=null,Node3D? capturedRoot=null, Node3D? contentsRoot=null)
     {
-        Title="故居 · 3D 世界預覽"; Size=new Vector2I(1100,800); MinSize=new Vector2I(700,500); OwnWorld3D=true;
+        Title="Shadowbox · 3D 世界預覽"; Size=new Vector2I(1100,800); MinSize=new Vector2I(700,500); OwnWorld3D=true;
         var world=new Node3D(); AddChild(world);
         var environment=new WorldEnvironment { Environment=new Godot.Environment { BackgroundMode=Godot.Environment.BGMode.Color, BackgroundColor=new Color("#a1c9f2"), AmbientLightSource=Godot.Environment.AmbientSource.Color, AmbientLightColor=Colors.White, AmbientLightEnergy=0.7f } };
         world.AddChild(environment);

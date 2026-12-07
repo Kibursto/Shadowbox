@@ -1,7 +1,7 @@
 using Godot;
-using Guju.Core;
+using Shadowbox.Core;
 
-namespace Guju.Viewer;
+namespace Shadowbox.Viewer;
 
 /// <summary>Interpolates actual server samples and keeps a stable identity for each actor.</summary>
 internal partial class ObservedActors : Node3D

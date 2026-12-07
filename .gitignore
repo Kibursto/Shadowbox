@@ -29,6 +29,7 @@ claude-memory
 .godot/
 *.import
 # 測試用世界和輸出（不要提交真實存檔）
+*.shadowbox
 *.guju
 
 # Desktop packages

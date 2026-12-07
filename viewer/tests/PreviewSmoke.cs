@@ -1,6 +1,6 @@
 using Godot;
-using Guju.Core;
-namespace Guju.Viewer;
+using Shadowbox.Core;
+namespace Shadowbox.Viewer;
 public partial class PreviewSmoke : Node
 {
     public override async void _Ready()
@@ -23,7 +23,7 @@ public partial class PreviewSmoke : Node
             {
                 await ToSignal(RenderingServer.Singleton,RenderingServer.SignalName.FramePostDraw);
                 await ToSignal(GetTree().CreateTimer(2),SceneTreeTimer.SignalName.Timeout);
-                preview.GetTexture().GetImage().SavePng("/tmp/guju-3d-preview.png");
+                preview.GetTexture().GetImage().SavePng("/tmp/shadowbox-3d-preview.png");
             }
             var camera=preview.GetChildren().OfType<Node3D>().Single().GetChildren().OfType<Camera3D>().Single();
             var before=camera.Position;

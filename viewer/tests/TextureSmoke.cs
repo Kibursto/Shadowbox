@@ -1,8 +1,8 @@
 using Godot;
-using Guju.Core;
+using Shadowbox.Core;
 using System.Text.Json;
 using System.IO.Compression;
-namespace Guju.Viewer;
+namespace Shadowbox.Viewer;
 public partial class TextureSmoke : Node
 {
     public override async void _Ready()
@@ -21,7 +21,7 @@ public partial class TextureSmoke : Node
                 if(assets.Texture("minecraft:block/water_still").Frames<=1)throw new Exception("Animated texture not loaded");
                 if(!assets.Texture("minecraft:block/poppy").HasAlpha)throw new Exception("Cutout PNG not detected");
             }
-            var overlayPath=Path.Combine(Path.GetTempPath(),"guju-overlay-"+Guid.NewGuid()+".zip");
+            var overlayPath=Path.Combine(Path.GetTempPath(),"shadowbox-overlay-"+Guid.NewGuid()+".zip");
             try
             {
                 using(var zip=ZipFile.Open(overlayPath,ZipArchiveMode.Create))
@@ -59,10 +59,10 @@ public partial class TextureSmoke : Node
             {
                 await ToSignal(RenderingServer.Singleton,RenderingServer.SignalName.FramePostDraw);
                 await ToSignal(GetTree().CreateTimer(2),SceneTreeTimer.SignalName.Timeout);
-                preview.GetTexture().GetImage().SavePng("/tmp/guju-textured-preview.png");
+                preview.GetTexture().GetImage().SavePng("/tmp/shadowbox-textured-preview.png");
                 for(int i=0;i<4;i++)preview.PushInput(new InputEventMouseButton { ButtonIndex=MouseButton.WheelUp,Pressed=true,Position=new Vector2(600,400) });
                 await ToSignal(GetTree().CreateTimer(0.5),SceneTreeTimer.SignalName.Timeout);
-                preview.GetTexture().GetImage().SavePng("/tmp/guju-textured-closeup.png");
+                preview.GetTexture().GetImage().SavePng("/tmp/shadowbox-textured-closeup.png");
             }
             GD.Print($"TEXTURES PASS: {result.Faces} faces, {result.Mesh.GetSurfaceCount()} materials, {result.FallbackBlocks} placeholders. Slabs, stairs, multipart, alpha, animation, culling, biome/state preservation.");
             foreach(var warning in result.Warnings)GD.Print(warning);

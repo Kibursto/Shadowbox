@@ -1,14 +1,14 @@
 plugins { id 'net.minecraftforge.gradle' version '[6.0,6.2)' }
-group = 'dev.guju'
+group = 'dev.shadowbox'
 version = '0.1.0'
-base { archivesName = 'guju-capture-1.20.1' }
+base { archivesName = 'shadowbox-capture-1.20.1' }
 java.toolchain.languageVersion = JavaLanguageVersion.of(17)
 minecraft {
     mappings channel: 'official', version: '1.20.1'
     runs {
         client {
             workingDirectory project.file('run')
-            mods { guju_capture { source sourceSets.main } }
+            mods { shadowbox_capture { source sourceSets.main } }
         }
     }
 }
@@ -20,7 +20,7 @@ jar.finalizedBy('reobfJar')
 // Opt-in runtime integration fixture, excluded from normal release builds.
 if (project.hasProperty('captureSmoke')) {
     sourceSets.main.java.srcDir 'src/smoke/java'
-    minecraft.runs.client.property 'guju.captureSmoke', 'true'
+    minecraft.runs.client.property 'shadowbox.captureSmoke', 'true'
     minecraft.runs.client.property 'mixin.env.remapRefMap', 'true'
     minecraft.runs.client.property 'mixin.env.refMapRemappingFile', file('build/createSrgToMcp/output.srg').absolutePath
     minecraft.runs.client.jvmArg '-Xmx3G'
@@ -29,6 +29,6 @@ if (project.hasProperty('smokeLibraries')) {
     repositories { flatDir { dirs project.property('smokeLibraries') } }
     fileTree(project.property('smokeLibraries')).matching { include '*.jar' }.files.each { file ->
         def name = file.name.substring(0, file.name.length() - 6)
-        dependencies.add('runtimeOnly', fg.deobf("guju.smoke:${name}:1"))
+        dependencies.add('runtimeOnly', fg.deobf("shadowbox.smoke:${name}:1"))
     }
 }

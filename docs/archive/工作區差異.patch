@@ -2,7 +2,7 @@ diff --git a/README.md b/README.md
 index bf65956..b9b29f0 100644
 --- a/README.md
 +++ b/README.md
-@@ -76,10 +76,12 @@ Windows x64 套件輸出至 `dist/`。解壓整個 ZIP 後執行 `Guju.exe`，
+@@ -76,10 +76,12 @@ Windows x64 套件輸出至 `dist/`。解壓整個 ZIP 後執行 `Shadowbox.exe`，
  
  新增 Forge 1.21.8 擷取模組，使用渲染時鐘取樣並保留實際時間戳。桌面顯示目標／實際取樣率，且只繪製當前記錄幀。此環境目前實測約 14.72 幀／秒，尚未驗證穩定 60 FPS。見 [操作說明](docs/vanilla-1.21.8-capture.md) 與 [驗證記錄](docs/vanilla-1.21.8-validation.md)。
  
@@ -12,11 +12,11 @@ index bf65956..b9b29f0 100644
 -在主畫面選擇 Minecraft 世界存檔、輸入四角與高度後，按「生活推算」。桌面會唯讀載入選區中央最多 32 × 32 格，讓機器人與最多八頭存檔中的牛即時巡遊。可以暫停、把鏡頭移到機器人旁，或觸發牛的受驚行為。尋路使用同一高度的簡化方塊碰撞，避開水面及未知區段。
 +在主畫面選擇世界存檔，設定四角與高度，按「選區原況」。預覽會顯示整個選區中可讀取的實體、方塊實體和液體，沿用原存檔的數量與位置。地形、實體和箱子使用簡化模型。水及岩漿的箭頭在唯讀預覽中按存檔液位估算。
  
--要沿用現有擷取，先選擇對應的世界存檔，再開啟靜態 `.guju`，移動視角至想觀察的區域並按「啟動生活推算」。擷取檔提供背景，地形碰撞和牛的位置來自存檔。若擷取已包含生物，原有姿勢仍可見，推算出的生物會另外顯示。動畫擷取仍可用原本的播放功能。
+-要沿用現有擷取，先選擇對應的世界存檔，再開啟靜態 `.shadowbox`，移動視角至想觀察的區域並按「啟動生活推算」。擷取檔提供背景，地形碰撞和牛的位置來自存檔。若擷取已包含生物，原有姿勢仍可見，推算出的生物會另外顯示。動畫擷取仍可用原本的播放功能。
 +按「開始本機推算」，可在桌面直接推算原有村民、常見生物與水／岩漿，支援暫停和跟拍。原存檔全程唯讀。
  
 -目前只即時推算巡遊和受驚，使用簡化模型及當次視窗的狀態。大擷取檔的背景仍由現有 GLB 匯入器一次載入。
-+也可接上 [Minecraft 即時觀測](docs/world-observation.md)，由 Minecraft 1.21.8 Forge 專用伺服器執行世界副本，桌面定時更新選區中的實體、方塊實體和實際液體流向。原世界存檔維持唯讀。原有 `.guju` 可繼續用「開啟遊戲擷取檔」查看附材質的場景。
++也可接上 [Minecraft 即時觀測](docs/world-observation.md)，由 Minecraft 1.21.8 Forge 專用伺服器執行世界副本，桌面定時更新選區中的實體、方塊實體和實際液體流向。原世界存檔維持唯讀。原有 `.shadowbox` 可繼續用「開啟遊戲擷取檔」查看附材質的場景。
 +
 +即時預覽在兩個 Forge 取樣位置之間平滑移動，可跟拍村民並查看最新取樣的活動數。地形底圖以原存檔為準，紅石和機械造成的一般方塊變化，以及其他生物骨架與箱蓋等遊戲端動畫仍待接入。
 diff --git a/capture/forge-1.20.1/gradlew b/capture/forge-1.20.1/gradlew
@@ -220,10 +220,10 @@ index fcda136..eb3213f 100644
  tasks.named('jar') { duplicatesStrategy = DuplicatesStrategy.EXCLUDE }
  
 +tasks.register('observerJar', Jar) {
-+    archiveBaseName = 'guju-observer-1.21.8'
++    archiveBaseName = 'shadowbox-observer-1.21.8'
 +    archiveVersion = ''
 +    from(sourceSets.main.output) {
-+        include 'dev/guju/capture/GujuCapture.class', 'dev/guju/capture/ServerObservation*.class'
++        include 'dev/shadowbox/capture/ShadowboxCapture.class', 'dev/shadowbox/capture/ServerObservation*.class'
 +    }
 +    from('src/observation/resources')
 +    from('src/main/resources') { include 'pack.mcmeta' }
@@ -428,10 +428,10 @@ index 9d21a21..9b42019 100644
 +if "%OS%"=="Windows_NT" endlocal
 +
 +:omega
-diff --git a/capture/forge-1.21.8/src/main/java/dev/guju/capture/ServerObservation.java b/capture/forge-1.21.8/src/main/java/dev/guju/capture/ServerObservation.java
+diff --git a/capture/forge-1.21.8/src/main/java/dev/shadowbox/capture/ServerObservation.java b/capture/forge-1.21.8/src/main/java/dev/shadowbox/capture/ServerObservation.java
 index 9237a68..44b83a5 100644
---- a/capture/forge-1.21.8/src/main/java/dev/guju/capture/ServerObservation.java
-+++ b/capture/forge-1.21.8/src/main/java/dev/guju/capture/ServerObservation.java
+--- a/capture/forge-1.21.8/src/main/java/dev/shadowbox/capture/ServerObservation.java
++++ b/capture/forge-1.21.8/src/main/java/dev/shadowbox/capture/ServerObservation.java
 @@ -172,7 +172,7 @@ public final class ServerObservation {
                      if (!within(p)) continue;
                      out.beginObject();
@@ -461,10 +461,10 @@ index 9237a68..44b83a5 100644
 +        out.name("z").value(pos.getZ());
 +    }
  }
-diff --git a/src/Guju.Core/AreaInventory.cs b/src/Guju.Core/AreaInventory.cs
+diff --git a/src/Shadowbox.Core/AreaInventory.cs b/src/Shadowbox.Core/AreaInventory.cs
 index 206d992..8a335e3 100644
---- a/src/Guju.Core/AreaInventory.cs
-+++ b/src/Guju.Core/AreaInventory.cs
+--- a/src/Shadowbox.Core/AreaInventory.cs
++++ b/src/Shadowbox.Core/AreaInventory.cs
 @@ -12,7 +12,7 @@ public static class AreaInventory
      public static AreaReport Scan(string worldPath, AreaSelection selection) => Scan(worldPath, selection, null);
  
@@ -506,10 +506,10 @@ index 206d992..8a335e3 100644
          }
          if(chunk["block_entities"] is NbtList list) foreach(var item in list)
          {
-diff --git a/src/Guju.Core/SavedWorldContents.cs b/src/Guju.Core/SavedWorldContents.cs
+diff --git a/src/Shadowbox.Core/SavedWorldContents.cs b/src/Shadowbox.Core/SavedWorldContents.cs
 index bcdaf24..d0dd57b 100644
---- a/src/Guju.Core/SavedWorldContents.cs
-+++ b/src/Guju.Core/SavedWorldContents.cs
+--- a/src/Shadowbox.Core/SavedWorldContents.cs
++++ b/src/Shadowbox.Core/SavedWorldContents.cs
 @@ -18,14 +18,13 @@ public sealed record SavedWorldContents(VoxelScene Scene, IReadOnlyList<SavedFlu
          var fluids = new Dictionary<(int X, int Y, int Z), SavedFluid>();
          var blockEntities = new List<SceneEntity>();
@@ -610,19 +610,19 @@ index bcdaf24..d0dd57b 100644
          }
      }
  }
-diff --git a/viewer/Guju.Viewer.sln b/viewer/Guju.Viewer.sln
+diff --git a/viewer/Shadowbox.Viewer.sln b/viewer/Shadowbox.Viewer.sln
 index f0f8656..a8232b6 100644
---- a/viewer/Guju.Viewer.sln
-+++ b/viewer/Guju.Viewer.sln
+--- a/viewer/Shadowbox.Viewer.sln
++++ b/viewer/Shadowbox.Viewer.sln
 @@ -1,28 +1,28 @@
 -﻿
 -Microsoft Visual Studio Solution File, Format Version 12.00
 -# Visual Studio Version 17
 -VisualStudioVersion = 17.0.31903.59
 -MinimumVisualStudioVersion = 10.0.40219.1
--Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Guju.Viewer", "Guju.Viewer.csproj", "{E751E3E2-5A16-45A6-80B4-6F0822B2F070}"
+-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Shadowbox.Viewer", "Shadowbox.Viewer.csproj", "{E751E3E2-5A16-45A6-80B4-6F0822B2F070}"
 -EndProject
--Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Guju.Core", "..\src\Guju.Core\Guju.Core.csproj", "{8E8B2F32-E098-4B75-84D1-2D42901F33A3}"
+-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Shadowbox.Core", "..\src\Shadowbox.Core\Shadowbox.Core.csproj", "{8E8B2F32-E098-4B75-84D1-2D42901F33A3}"
 -EndProject
 -Global
 -	GlobalSection(SolutionConfigurationPlatforms) = preSolution
@@ -648,9 +648,9 @@ index f0f8656..a8232b6 100644
 +# Visual Studio Version 17
 +VisualStudioVersion = 17.0.31903.59
 +MinimumVisualStudioVersion = 10.0.40219.1
-+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Guju.Viewer", "Guju.Viewer.csproj", "{E751E3E2-5A16-45A6-80B4-6F0822B2F070}"
++Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Shadowbox.Viewer", "Shadowbox.Viewer.csproj", "{E751E3E2-5A16-45A6-80B4-6F0822B2F070}"
 +EndProject
-+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Guju.Core", "..\src\Guju.Core\Guju.Core.csproj", "{8E8B2F32-E098-4B75-84D1-2D42901F33A3}"
++Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Shadowbox.Core", "..\src\Shadowbox.Core\Shadowbox.Core.csproj", "{8E8B2F32-E098-4B75-84D1-2D42901F33A3}"
 +EndProject
 +Global
 +	GlobalSection(SolutionConfigurationPlatforms) = preSolution
@@ -689,7 +689,7 @@ diff --git a/viewer/scripts/SavedContentsPreview.cs b/viewer/scripts/SavedConten
 index 16810ea..7c900fe 100644
 --- a/viewer/scripts/SavedContentsPreview.cs
 +++ b/viewer/scripts/SavedContentsPreview.cs
-@@ -5,10 +5,10 @@ namespace Guju.Viewer;
+@@ -5,10 +5,10 @@ namespace Shadowbox.Viewer;
  
  internal static class SavedContentsPreview
  {

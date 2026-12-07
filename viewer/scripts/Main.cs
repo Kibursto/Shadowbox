@@ -1,8 +1,8 @@
 using Godot;
-using Guju.Core;
+using Shadowbox.Core;
 using System.Text.Json;
 
-namespace Guju.Viewer;
+namespace Shadowbox.Viewer;
 
 public partial class Main : Control
 {
@@ -42,7 +42,7 @@ public partial class Main : Control
         var column = new VBoxContainer();
         column.AddThemeConstantOverride("separation", 16);
         margin.AddChild(column);
-        var title = new Label { Text = "故居   /   世界檔案室" };
+        var title = new Label { Text = "Shadowbox   /   世界檔案室" };
         title.AddThemeFontSizeOverride("font_size", 32);
         column.AddChild(title);
         column.AddChild(new Label { Text = "桌面測試版 · 世界預覽與選區原況" });
@@ -112,7 +112,7 @@ public partial class Main : Control
         _browse.Pressed += () => _folder.PopupCenteredRatio(0.8f);
         _folder.DirSelected += path => { _path.Text = path; _status.Text = "已選取世界，請輸入四角後按「統計選區」。"; };
         var openCapture=new Button { Text="開啟遊戲擷取檔" };bottom.AddChild(openCapture);
-        var captureDialog=new FileDialog { FileMode=FileDialog.FileModeEnum.OpenFile,Access=FileDialog.AccessEnum.Filesystem,UseNativeDialog=true,Filters=new[]{"*.guju ; 遊戲擷取檔"} };AddChild(captureDialog);
+        var captureDialog=new FileDialog { FileMode=FileDialog.FileModeEnum.OpenFile,Access=FileDialog.AccessEnum.Filesystem,UseNativeDialog=true,Filters=new[]{"*.shadowbox, *.guju ; 遊戲擷取檔"} };AddChild(captureDialog);
         openCapture.Pressed+=()=>captureDialog.PopupCenteredRatio(0.8f);
         captureDialog.FileSelected+=path=>
         {
@@ -122,7 +122,7 @@ public partial class Main : Control
         };
         _scan.Pressed += Scan;
         _path.TextSubmitted += _ => ScanArea();
-        _export.Pressed += () => { _save.CurrentFile = "guju-report.json"; _save.PopupCenteredRatio(0.8f); };
+        _export.Pressed += () => { _save.CurrentFile = "shadowbox-report.json"; _save.PopupCenteredRatio(0.8f); };
         _save.FileSelected += Export;
     }
 
@@ -187,7 +187,7 @@ public partial class Main : Control
     private AreaSelection ReadSelection()
     {
             int Parse(LineEdit field) => int.TryParse(field.Text.Trim(), out var value) ? value : throw new ArgumentException("座標必須是整數（可使用負數）。");
-            var corners = Enumerable.Range(0, 4).Select(i => new Guju.Core.Corner(Parse(_coordinates[i*2]), Parse(_coordinates[i*2+1]))).ToArray();
+            var corners = Enumerable.Range(0, 4).Select(i => new Shadowbox.Core.Corner(Parse(_coordinates[i*2]), Parse(_coordinates[i*2+1]))).ToArray();
             var selection = new AreaSelection(new[] { "overworld", "nether", "end" }[_dimension.Selected], corners, _fullHeight.ButtonPressed,
                 _fullHeight.ButtonPressed ? 0 : Parse(_minY), _fullHeight.ButtonPressed ? 0 : Parse(_maxY));
             selection.Validate();

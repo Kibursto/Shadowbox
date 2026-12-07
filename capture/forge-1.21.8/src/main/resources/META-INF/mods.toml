@@ -2,18 +2,18 @@ modLoader="javafml"
 loaderVersion="[58,)"
 license="MIT"
 [[mods]]
-modId="guju_capture"
+modId="shadowbox_capture"
 version="0.2.3"
-displayName="Guju Capture (prototype)"
+displayName="Shadowbox Capture (prototype)"
 displayTest="IGNORE_SERVER_VERSION"
-description='''Client-side scene capture for Guju. Captures loaded geometry; incomplete render paths are reported.'''
-[[dependencies.guju_capture]]
+description='''Client-side scene capture for Shadowbox. Captures loaded geometry; incomplete render paths are reported.'''
+[[dependencies.shadowbox_capture]]
 modId="forge"
 mandatory=true
 versionRange="[58.1.26,)"
 ordering="NONE"
 side="CLIENT"
-[[dependencies.guju_capture]]
+[[dependencies.shadowbox_capture]]
 modId="minecraft"
 mandatory=true
 versionRange="[1.21.8]"

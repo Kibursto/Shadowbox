@@ -40,7 +40,7 @@ def main():
     def ignored(folder, names):
         return {"session.lock"} & set(names) if Path(folder) == world else set()
     shutil.copytree(world, copy, ignore=ignored)
-    (copy / "guju-observe.json").write_text(json.dumps({
+    (copy / "shadowbox-observe.json").write_text(json.dumps({
         "dimension": "minecraft:" + args.dimension,
         "corners": [{"x": x, "z": z} for x, z in points],
         "minY": height[0], "maxY": height[1], "intervalTicks": args.interval_ticks,
@@ -50,7 +50,7 @@ def main():
         "pause-when-empty-seconds=-1\nview-distance=2\nsimulation-distance=3\nenable-rcon=false\n",
         encoding="utf-8",
     )
-    (copy / ".guju-simulation-copy").touch()
+    (copy / ".shadowbox-simulation-copy").touch()
     print(target)
 
 

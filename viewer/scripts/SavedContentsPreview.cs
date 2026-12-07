@@ -1,7 +1,7 @@
 using Godot;
-using Guju.Core;
+using Shadowbox.Core;
 
-namespace Guju.Viewer;
+namespace Shadowbox.Viewer;
 
 internal static class SavedContentsPreview
 {

@@ -1,7 +1,7 @@
 using System.Reflection;
 using Godot;
-using Guju.Core;
-namespace Guju.Viewer;
+using Shadowbox.Core;
+namespace Shadowbox.Viewer;
 
 /// <summary>
 /// Plays a machine recording inside 選區原況 and scripts the camera for a screen recording.

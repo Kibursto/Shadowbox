@@ -1,10 +1,10 @@
 using System.Reflection;
 using Godot;
-using Guju.Core;
-namespace Guju.Viewer;
+using Shadowbox.Core;
+namespace Shadowbox.Viewer;
 
 /// <summary>
-/// Opens 選區原況, plays a Guju Recorder bot recording in it through the real "播放假人錄製" path and scripts the
+/// Opens 選區原況, plays a Shadowbox Recorder bot recording in it through the real "播放假人錄製" path and scripts the
 /// camera for a screen recording. Args: world, client JAR, Epic Fight JAR, recording.jsonl,
 /// selection "minX,minZ,maxX,maxZ,minY,maxY", caption, [loops], [snapshot folder].
 /// With a snapshot folder it saves a few PNG stills instead of running the camera script.
@@ -58,7 +58,7 @@ public partial class BotDemo : Node
             }
             void Hud(int loop)
             {
-                hud.Text = $"假人演示 · Guju Recorder（方法三：伺服器記憶體逐 tick 記錄）· 第 {loop + 1}/{loops} 遍\n" +
+                hud.Text = $"假人演示 · Shadowbox Recorder（方法三：伺服器記憶體逐 tick 記錄）· 第 {loop + 1}/{loops} 遍\n" +
                     $"武器：{bot.Weapon}（{bot.Category}{(bot.Offhand is null ? "" : "，雙持")}）· {bot.WeaponLook} · tick {bot.FrameIndex}/{bot.FrameCount - 1}\n" +
                     $"動畫：{bot.Animation}";
                 banner.Text = bot.Label;

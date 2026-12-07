@@ -1,8 +1,8 @@
 using Godot;
 using System.IO.Compression;
 using System.Text.Json.Nodes;
-using Guju.Core;
-namespace Guju.Viewer;
+using Shadowbox.Core;
+namespace Shadowbox.Viewer;
 
 public sealed record ModelInstance(JsonObject Model, int X, int Y, bool UvLock);
 public sealed record TextureInfo(Texture2D Texture, bool HasAlpha, int Frames, float FrameTime, Image Pixels, bool HasTranslucency = false);

@@ -1,7 +1,7 @@
 plugins { id 'net.minecraftforge.gradle' version '[6.0,6.2)' }
-group = 'dev.guju'
+group = 'dev.shadowbox'
 version = '0.1.0'
-base { archivesName = 'guju-recorder-1.20.1' }
+base { archivesName = 'shadowbox-recorder-1.20.1' }
 java.toolchain.languageVersion = JavaLanguageVersion.of(17)
 minecraft {
     mappings channel: 'official', version: '1.20.1'
@@ -19,7 +19,7 @@ dependencies {
     ['epic-fight', 'epic-fight-invincible-lib'].each { name ->
         def jar = fileTree(epicFightLibs).files.find { it.name ==~ /${name}-\d.*-forge\.jar/ }
         if (jar == null) throw new GradleException("${name} JAR not found in ${epicFightLibs} (${name}-<version>-mc1.20.1-forge.jar)")
-        compileOnly fg.deobf("guju.lib:${name}:${jar.name.substring(name.length() + 1, jar.name.length() - 4)}")
+        compileOnly fg.deobf("shadowbox.lib:${name}:${jar.name.substring(name.length() + 1, jar.name.length() - 4)}")
     }
 }
 tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }

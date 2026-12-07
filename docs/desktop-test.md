@@ -4,7 +4,7 @@
 
 ## 使用
 
-解壓完整的 Guju-Windows-x64-v0.2.zip，雙擊 Guju.exe。保留同目錄中的 PCK 和 data 目錄；不需要另外安裝 Godot 或 .NET。
+解壓完整的 Shadowbox-Windows-x64-v0.2.zip，雙擊 Shadowbox.exe。保留同目錄中的 PCK 和 data 目錄；不需要另外安裝 Godot 或 .NET。
 
 世界 ZIP 需先解壓縮。關閉遊戲中的世界，選擇含有 level.dat 的資料夾。選取後輸入四角 X/Z，選擇高度，按「統計選區」；如需整個世界的資訊，按「世界概覽」。詳見 [四角選區說明](area-selection.md)。
 
@@ -24,20 +24,20 @@
 需要 .NET 8 SDK、Godot 4.7.2 .NET 以及相同版本的 .NET 匯出模板。
 
 ```sh
-dotnet build viewer/Guju.Viewer.sln
+dotnet build viewer/Shadowbox.Viewer.sln
 godot --headless --path viewer --editor --import --quit
-mkdir -p dist/Guju-Windows-x64
+mkdir -p dist/Shadowbox-Windows-x64
 godot --headless --path viewer --export-release "Windows Desktop"
 ```
 
-請檢查匯出日誌中的 ERROR；Godot 有些匯出錯誤仍會回傳 0。輸出必須包含 Guju.exe、Guju.pck、data 目錄中的 managed assemblies 和 .NET runtime。
+請檢查匯出日誌中的 ERROR；Godot 有些匯出錯誤仍會回傳 0。輸出必須包含 Shadowbox.exe、Shadowbox.pck、data 目錄中的 managed assemblies 和 .NET runtime。
 
 核心測試：python3 tests/smoke.py。
 
 桌面流程測試（測試資料需使用已驗證的 1.21.8 世界，第二參數為世界外尚不存在的 JSON 路徑）：
 
 ```sh
-godot --headless --path viewer res://tests/Smoke.tscn -- "/path/to/world" "/tmp/guju-ui-report.json"
+godot --headless --path viewer res://tests/Smoke.tscn -- "/path/to/world" "/tmp/shadowbox-ui-report.json"
 ```
 
 本次在 Linux 上實際開啟 Godot 視窗檢查繁體中文與版面，並以真實世界通過讀取、匯出、來源資料夾保護與錯誤流程。Windows 套件為交叉匯出；Windows 原生啟動、對話框與顯示縮放仍待使用者實測。

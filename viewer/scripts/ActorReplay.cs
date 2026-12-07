@@ -1,9 +1,9 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Godot;
-using Guju.Core;
+using Shadowbox.Core;
 
-namespace Guju.Viewer;
+namespace Shadowbox.Viewer;
 
 /// <summary>
 /// Plays back bots recorded by the server-side recorder (capture/recorder-1.20.1, "method 3"). Each tick of the
@@ -165,7 +165,7 @@ public partial class ActorReplay : Node3D
                 a.TryGetProperty("atk", out var atk) && atk.ValueKind == JsonValueKind.True,
                 a.TryGetProperty("time", out var time) ? (float)time.GetDouble() : 0, 0));
         }
-        if (_frames.Count == 0) throw new InvalidDataException("記錄檔沒有 Epic Fight 假人（actors）。請用 Guju Recorder 1.20.1 錄製。");
+        if (_frames.Count == 0) throw new InvalidDataException("記錄檔沒有 Epic Fight 假人（actors）。請用 Shadowbox Recorder 1.20.1 錄製。");
         RecordedStart = _frames[0].Position;
         LoadBiped(assets);
         LoadWeapon(assets);

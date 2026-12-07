@@ -1,7 +1,7 @@
 using Godot;
-using Guju.Core;
+using Shadowbox.Core;
 using System.Text.Json.Nodes;
-namespace Guju.Viewer;
+namespace Shadowbox.Viewer;
 
 public sealed record TexturedResult(ArrayMesh Mesh,int Faces,int FallbackBlocks,IReadOnlyList<string> Warnings,IReadOnlyList<ArrayMesh>? AdditionalMeshes=null);
 public static class TexturedMeshBuilder

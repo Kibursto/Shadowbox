@@ -1,6 +1,6 @@
 using Godot;
-using Guju.Core;
-namespace Guju.Viewer;
+using Shadowbox.Core;
+namespace Shadowbox.Viewer;
 public partial class CaptureSmoke:Node
 {
     public override async void _Ready()

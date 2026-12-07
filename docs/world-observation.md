@@ -2,15 +2,15 @@
 
 ## 桌面預覽
 
-Windows 套件解壓後，請從同一資料夾執行 `Guju.exe`，並保留 `Guju.pck` 和 `data_Guju.Viewer_windows_x86_64`。
+Windows 套件解壓後，請從同一資料夾執行 `Shadowbox.exe`，並保留 `Shadowbox.pck` 和 `data_Shadowbox.Viewer_windows_x86_64`。
 
-在 Guju 選擇含有 `level.dat` 的世界目錄，輸入四角與高度，按「選區原況」。視窗會列出全部可讀取的原有實體、村民、方塊實體、箱子和液體格數。水與岩漿的箭頭在存檔模式按液位估算。箱子數按方塊實體計算，雙箱佔兩格。
+在 Shadowbox 選擇含有 `level.dat` 的世界目錄，輸入四角與高度，按「選區原況」。視窗會列出全部可讀取的原有實體、村民、方塊實體、箱子和液體格數。水與岩漿的箭頭在存檔模式按液位估算。箱子數按方塊實體計算，雙箱佔兩格。
 
-在主畫面先按「選擇版本 JAR」，選同版本的 Minecraft 客戶端，例如 `%APPDATA%\.minecraft\versions\1.21.8\1.21.8.jar`，再按「選區原況」，即可用原版資源呈現地形、液體和即時村民。舊的 `.guju` 仍可透過「開啟遊戲擷取檔」查看獨立的原材質場景。
+在主畫面先按「選擇版本 JAR」，選同版本的 Minecraft 客戶端，例如 `%APPDATA%\.minecraft\versions\1.21.8\1.21.8.jar`，再按「選區原況」，即可用原版資源呈現地形、液體和即時村民。舊的 `.shadowbox` 仍可透過「開啟遊戲擷取檔」查看獨立的原材質場景。
 
 ## 本機推算
 
-開啟「選區原況」後按「開始本機推算」。Guju 直接從原存檔的生物與液體狀態開始，在桌面記憶體中逐步更新。可暫停和繼續，按「跟拍村民」可以查看原有村民的移動。畫面顯示本機 tick、附近運算的生物數、實際移動的村民數和液體格數。
+開啟「選區原況」後按「開始本機推算」。Shadowbox 直接從原存檔的生物與液體狀態開始，在桌面記憶體中逐步更新。可暫停和繼續，按「跟拍村民」可以查看原有村民的移動。畫面顯示本機 tick、附近運算的生物數、實際移動的村民數和液體格數。
 
 地形與方塊實體依原存檔顯示。常見地面生物會依據支撐面、障礙和高度尋路，魚與魷魚只在可游動的水格選路。水和岩漿會向下流、沿平面擴散或退去，原有來源格和含水方塊保留。全選區可觀看，運算集中在鏡頭附近，暫停或離開後可減少更新量。推算結果存在當次視窗，關閉後重新從存檔開始。
 
@@ -28,12 +28,12 @@ Windows 套件解壓後，請從同一資料夾執行 `Guju.exe`，並保留 `Gu
 2. 用 Java 21 執行 Minecraft 1.21.8 Forge 58.1.26 專用伺服器。開發環境可以從 `capture/forge-1.21.8` 啟動：
 
    ```sh
-   ./gradlew runServer "-PgujuObservationRunDir=/path/to/new-server"
+   ./gradlew runServer "-PshadowboxObservationRunDir=/path/to/new-server"
    ```
 
-   Windows 可改用 `gradlew.bat`。使用桌面 ZIP 時，準備副本可執行隨附的 `observation/prepare_observation.py`。在副本的伺服器目錄安裝 Forge 伺服器，把隨附的 `guju-observer-1.21.8.jar` 放到該目錄的 `mods`，再執行 Forge 的啟動腳本。原始碼可用 `./gradlew observerJar` 產生同一模組。第一次啟動請依伺服器提示處理 Minecraft EULA。來源世界需要和伺服器版本及模組配套。
+   Windows 可改用 `gradlew.bat`。使用桌面 ZIP 時，準備副本可執行隨附的 `observation/prepare_observation.py`。在副本的伺服器目錄安裝 Forge 伺服器，把隨附的 `shadowbox-observer-1.21.8.jar` 放到該目錄的 `mods`，再執行 Forge 的啟動腳本。原始碼可用 `./gradlew observerJar` 產生同一模組。第一次啟動請依伺服器提示處理 Minecraft EULA。來源世界需要和伺服器版本及模組配套。
 
-3. 等副本下出現 `world/guju-observation.json`。在桌面的「選區原況」視窗按「接上 Minecraft 觀測」，選取該檔。畫面會顯示取樣 tick、已載入／選取區塊數，以及相鄰取樣之間確實移動的村民數。按「跟拍村民」會拉近鏡頭追蹤村民，再按一次可換目標。WASD、Q/E 或中鍵平移可取消跟拍。
+3. 等副本下出現 `world/shadowbox-observation.json`。在桌面的「選區原況」視窗按「接上 Minecraft 觀測」，選取該檔。畫面會顯示取樣 tick、已載入／選取區塊數，以及相鄰取樣之間確實移動的村民數。按「跟拍村民」會拉近鏡頭追蹤村民，再按一次可換目標。WASD、Q/E 或中鍵平移可取消跟拍。
 
 觀測器會逐批載入交疊選區的已儲存區塊。伺服器負責執行世界，原存檔與副本互相獨立。Minecraft 仍會依遊戲規則更新玩家距離、區塊鄰接與其他條件；例如需要玩家在場的行為，空伺服器的結果可能與玩家遊玩時不同。觀測檔中的流向由 Minecraft 計算，鄰區未載入時會省略該向量。
 

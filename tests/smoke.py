@@ -10,8 +10,8 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 DOTNET = os.environ.get("DOTNET", "dotnet")
-subprocess.run([DOTNET, "build", str(ROOT / "src/Guju.Cli"), "--nologo"], check=True)
-DLL = ROOT / "src/Guju.Cli/bin/Debug/net8.0/guju.dll"
+subprocess.run([DOTNET, "build", str(ROOT / "src/Shadowbox.Cli"), "--nologo"], check=True)
+DLL = ROOT / "src/Shadowbox.Cli/bin/Debug/net8.0/shadowbox.dll"
 
 def string(value):
     data = value.encode("utf-8")
@@ -30,7 +30,7 @@ def hashes(world):
 
 with tempfile.TemporaryDirectory() as temp:
     world = Path(temp)
-    data = tag(8, "LevelName", string("故居測試"))
+    data = tag(8, "LevelName", string("Shadowbox測試"))
     data += tag(10, "Version", tag(8, "Name", string("fixture")) + b"\0")
     data += tag(3, "DataVersion", struct.pack(">i", 3955))
     data += tag(4, "Time", struct.pack(">q", 48000))
@@ -48,7 +48,7 @@ with tempfile.TemporaryDirectory() as temp:
     report = json.loads(result.stdout)
     assert report["schemaVersion"] == 2
     metadata = report["metadata"]
-    assert metadata["name"] == "故居測試"
+    assert metadata["name"] == "Shadowbox測試"
     assert metadata["dayTime"] == -6000
     assert metadata["time"] == 48000 and metadata["dataVersion"] == 3955
     assert metadata["raining"] is True and metadata["thundering"] is False
@@ -56,7 +56,7 @@ with tempfile.TemporaryDirectory() as temp:
     assert any(f["category"] == "terrain" for f in report["files"])
     assert any("略過連結" in w for w in report["warnings"])
     assert before == hashes(world), "Source world changed"
-    assert "故居測試" in run(world).stdout
+    assert "Shadowbox測試" in run(world).stdout
     minimal = tag(10, "", tag(10, "Data", b"\0") + b"\0")
     (world / "level.dat").write_bytes(gzip.compress(minimal))
     assert json.loads(run(world, "--json").stdout)["metadata"]["name"] is None

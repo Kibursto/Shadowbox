@@ -1,11 +1,11 @@
 using System.Text.Json;
 using Godot;
-using Guju.Core;
+using Shadowbox.Core;
 
-namespace Guju.Viewer;
+namespace Shadowbox.Viewer;
 
 /// <summary>
-/// Plays back a machine recording (tools/Guju.MachineRecorder: per-tick block changes and entities from a vanilla
+/// Plays back a machine recording (tools/Shadowbox.MachineRecorder: per-tick block changes and entities from a vanilla
 /// server running a copy of the world) inside the read-only scene. Blocks in the recorded box are rebuilt with the
 /// client's block models when they change; primed TNT, dropped items and explosions are drawn as actors.
 /// </summary>

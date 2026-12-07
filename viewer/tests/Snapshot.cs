@@ -1,7 +1,7 @@
 using System.Reflection;
 using Godot;
-using Guju.Core;
-namespace Guju.Viewer;
+using Shadowbox.Core;
+namespace Shadowbox.Viewer;
 
 /// <summary>
 /// Renders 選區原況 from fixed cameras into PNGs, for before/after comparisons of rendering changes.

@@ -1,5 +1,5 @@
 using Godot;
-namespace Guju.Viewer;
+namespace Shadowbox.Viewer;
 public partial class Smoke : Node
 {
     public override async void _Ready()
@@ -25,7 +25,7 @@ public partial class Smoke : Node
             var save = nodes.OfType<FileDialog>().Single(d => d.FileMode == FileDialog.FileModeEnum.SaveFile);
             save.EmitSignal(FileDialog.SignalName.FileSelected, args[1]);
             if (!System.IO.File.Exists(args[1])) throw new Exception("Export failed");
-            var forbidden = System.IO.Path.Combine(args[0], "guju-test-must-not-exist.json");
+            var forbidden = System.IO.Path.Combine(args[0], "shadowbox-test-must-not-exist.json");
             save.EmitSignal(FileDialog.SignalName.FileSelected, forbidden);
             if (System.IO.File.Exists(forbidden)) throw new Exception("Wrote inside source world");
             var area = nodes.OfType<Button>().Single(b => b.Text == "統計選區");

@@ -1,4 +1,4 @@
 pluginManagement {
     repositories { gradlePluginPortal(); maven { url = 'https://maven.minecraftforge.net/' } }
 }
-rootProject.name = 'guju-recorder'
+rootProject.name = 'shadowbox-recorder'

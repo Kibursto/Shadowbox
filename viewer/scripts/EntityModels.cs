@@ -1,7 +1,7 @@
 using Godot;
-using Guju.Core;
+using Shadowbox.Core;
 
-namespace Guju.Viewer;
+namespace Shadowbox.Viewer;
 
 /// <summary>
 /// Builds meshes the way vanilla entity models do: cubes in model pixels with <c>texOffs</c> skin layout,

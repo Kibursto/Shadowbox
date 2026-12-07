@@ -1,12 +1,12 @@
 # 方法三：伺服器端錄製與假人演示
 
-Guju Recorder（`capture/recorder-1.20.1`）是裝在 **Forge 1.20.1 伺服器**上的錄製模組。它在伺服器內部每 tick 直接從記憶體記錄，不需要存檔再讀檔（方法一 `tools/Guju.MachineRecorder` 的做法），也不用登入遊戲。
+Shadowbox Recorder（`capture/recorder-1.20.1`）是裝在 **Forge 1.20.1 伺服器**上的錄製模組。它在伺服器內部每 tick 直接從記憶體記錄，不需要存檔再讀檔（方法一 `tools/Shadowbox.MachineRecorder` 的做法），也不用登入遊戲。
 
-本版先做「假人演示」：伺服器生成一個假人，隨機拿一把 Epic Fight 武器，用該武器真正的攻擊動畫演示一輪。之後在 Guju 的選區原況中回放。
+本版先做「假人演示」：伺服器生成一個假人，隨機拿一把 Epic Fight 武器，用該武器真正的攻擊動畫演示一輪。之後在 Shadowbox 的選區原況中回放。
 
 ## 為什麼是 1.20.1
 
-Epic Fight 只有 1.20.1 Forge 和 1.21.1 NeoForge 版，沒有 1.21.8。如果世界存檔是 1.21.8 這類較新版本，伺服器無法開啟，所以錄製改在 1.20.1 平地測試世界進行。Guju 會在你的選區中找一塊平地，放入假人回放；原世界仍然唯讀。若錄製本來就在選區內的世界副本進行，假人會保留原座標。
+Epic Fight 只有 1.20.1 Forge 和 1.21.1 NeoForge 版，沒有 1.21.8。如果世界存檔是 1.21.8 這類較新版本，伺服器無法開啟，所以錄製改在 1.20.1 平地測試世界進行。Shadowbox 會在你的選區中找一塊平地，放入假人回放；原世界仍然唯讀。若錄製本來就在選區內的世界副本進行，假人會保留原座標。
 
 ## Epic Fight 附加模組：Nightfall（2026-11-28 新增）
 
@@ -21,7 +21,7 @@ Epic Fight 只有 1.20.1 Forge 和 1.21.1 NeoForge 版，沒有 1.21.8。如果�
 | Epic Fight - Invincible Lib | 20.14.8.2 |
 | Epic Fight 本體 | 20.15.2 |
 
-這些模組都由使用者自備，Guju 不附帶。Nightfall 的授權是 All Rights Reserved。
+這些模組都由使用者自備，Shadowbox 不附帶。Nightfall 的授權是 All Rights Reserved。
 
 ### 隨機武器池
 
@@ -81,11 +81,11 @@ Nightfall 的招式不在 Epic Fight 的普通連擊表裡，而是用 Invincibl
 - 是否擋下，由 Nightfall 自己的格擋程式判斷。擋下後，效果由 Nightfall 給出，假人再按 X。
 - FakePlayer 預設對所有傷害免疫，Epic Fight 會因此直接跳過；假人只在那一下攻擊的期間取消免疫。
 - 另外，`onLivingAttack` 遇到玩家不會發出事件，所以必須用 `onPlayerAttack`。
-- `dumpCombos=random:efn` 會把每把武器的招式樹寫到 `guju-recordings/combos.txt`，可用來規劃演示內容。
+- `dumpCombos=random:efn` 會把每把武器的招式樹寫到 `shadowbox-recordings/combos.txt`，可用來規劃演示內容。
 
 ### 刀光
 
-Guju 依 Epic Fight 的 TrailInfo 重建刀光，計算方式和遊戲相同：
+Shadowbox 依 Epic Fight 的 TrailInfo 重建刀光，計算方式和遊戲相同：
 
 - 時間點讀自動畫的客戶端資料檔 `animations/…/data/<動畫>.json` 裡的 `trail_effects`，包括出現時間、使用的關節和疊加的材質。未寫明的欄位沿用 item skin 的 `trail`。
 - 在出現時間內，每次更新都沿刀的起點和終點加一條邊；每條邊存在 `lifetime` tick，整條軌跡往最舊的一端淡出。
@@ -95,7 +95,7 @@ Guju 依 Epic Fight 的 TrailInfo 重建刀光，計算方式和遊戲相同：
 
 ### 武器外觀：item skin
 
-Nightfall 的武器拿在手上時，由 Avalon 的 `mesh_item` 一類渲染器（`assets/efn/item_skins/*.json`）畫出 Epic Fight 格式的 3D 網格（`animmodels/weapon/*.json`）。這些網格用持有者的同一套骨骼矩陣蒙皮，所以 Guju 直接用錄到的矩陣就能畫出來，不需要多記資料。
+Nightfall 的武器拿在手上時，由 Avalon 的 `mesh_item` 一類渲染器（`assets/efn/item_skins/*.json`）畫出 Epic Fight 格式的 3D 網格（`animmodels/weapon/*.json`）。這些網格用持有者的同一套骨骼矩陣蒙皮，所以 Shadowbox 直接用錄到的矩陣就能畫出來，不需要多記資料。
 
 - 讀取 `mesh_main`、`mesh` 或 `mesh1_main`，再加上刀鞘 `mesh1_sheath`。雙持時另外讀 `mesh_off` 或 `mesh1_off`。
 - 有多種外觀的武器（`mesh1`／`mesh2`，例如閻魔刀出鞘與收鞘、村雨刀身與刀鞘），只畫第一種外觀。
@@ -106,7 +106,7 @@ Nightfall 的武器拿在手上時，由 Avalon 的 `mesh_item` 一類渲染器�
 
 - 每 tick 一行 JSON。格式和方法一相同，包含 `frame`、`tick`、`changes`、`entities` 和 `note`，另外多出 `actors`。
 - 假人的資料包括位置、所用動畫（例如 `epicfight:biped/combat/tachi_auto1`）、動畫時間、Epic Fight 模型矩陣、20 個關節的最終蒙皮矩陣，以及右手工具關節矩陣。
-- Guju 不推算動畫和戰鬥，只用這些矩陣蒙皮 Epic Fight 自己的人物模型，並把武器放在工具關節上。
+- Shadowbox 不推算動畫和戰鬥，只用這些矩陣蒙皮 Epic Fight 自己的人物模型，並把武器放在工具關節上。
 
 ### 演示流程
 
@@ -126,19 +126,19 @@ Nightfall 的武器拿在手上時，由 Avalon 的 `mesh_item` 一類渲染器�
 ```sh
 cd capture/recorder-1.20.1
 mkdir -p libs && cp /path/to/epic-fight-20.15.2-mc1.20.1-forge.jar libs/
-./gradlew build          # → build/libs/guju-recorder-1.20.1-0.1.0.jar
+./gradlew build          # → build/libs/shadowbox-recorder-1.20.1-0.1.0.jar
 ```
 
 ### 準備伺服器
 
-Forge 1.20.1-47.4.0 伺服器（`installer.jar --installServer`）的 `mods/` 要放入 Epic Fight 和 Guju Recorder。執行前必須由你本人同意 Minecraft EULA。
+Forge 1.20.1-47.4.0 伺服器（`installer.jar --installServer`）的 `mods/` 要放入 Epic Fight 和 Shadowbox Recorder。執行前必須由你本人同意 Minecraft EULA。
 
 ### 一鍵錄製
 
-在伺服器資料夾放一個 `guju-recorder.properties`。伺服器啟動後會自動錄製，錄完自動關機：
+在伺服器資料夾放一個 `shadowbox-recorder.properties`。伺服器啟動後會自動錄製，錄完自動關機：
 
 ```properties
-output=guju-recordings/bot.jsonl
+output=shadowbox-recordings/bot.jsonl
 box=-6,-61,-10,6,-56,8      # 記錄方塊的範圍 x1,y1,z1,x2,y2,z2
 bot=0.5,-60,6.5             # 假人位置（平地世界地面在 y=-60）
 yaw=180                     # 面向北
@@ -147,13 +147,13 @@ weapon=random               # 或指定，例如 epicfight:iron_tachi
 stopServer=true
 ```
 
-也可以在遊戲或主控台用指令操作：`/gujurec start <名稱> <從> <到>`、`/gujurec bot <位置> [武器] [種子]`、`/gujurec note <文字>`、`/gujurec stop`。
+也可以在遊戲或主控台用指令操作：`/shadowboxrec start <名稱> <從> <到>`、`/shadowboxrec bot <位置> [武器] [種子]`、`/shadowboxrec note <文字>`、`/shadowboxrec stop`。
 
-### 在 Guju 回放
+### 在 Shadowbox 回放
 
 1. 在主畫面的「模組／資源包」加入 Epic Fight JAR，用來讀取人物模型和武器模型。客戶端 JAR 照常選擇。
 2. 開啟選區原況，按「**播放假人錄製**」，選擇 `.jsonl`。
-3. Guju 會從選區中央向外，找一條平坦、乾燥、上方有兩格空間的通道，大小足夠容納假人的整段路徑。之後假人會在那裡循環演示，鏡頭也會跟著假人，手動移動視角時停止跟拍。
+3. Shadowbox 會從選區中央向外，找一條平坦、乾燥、上方有兩格空間的通道，大小足夠容納假人的整段路徑。之後假人會在那裡循環演示，鏡頭也會跟著假人，手動移動視角時停止跟拍。
 
 錄影腳本：`viewer/tests/BotDemo.tscn`。參數依序是世界、客戶端 JAR、Epic Fight JAR、錄製檔、`minX,minZ,maxX,maxZ,minY,maxY`、說明文字、遍數。最後再加一個資料夾參數時，會改為輸出截圖。
 
@@ -164,7 +164,7 @@ stopServer=true
 | 伺服器 | Forge 47.4.0 + Epic Fight 20.15.2；平地世界啟動到錄完並關機約 35 秒 |
 | 錄製檔 | 137～160 tick 約 350 KB，gzip 後約 60～75 KB |
 | 隨機結果 | 鐵匕首、金太刀、石匕首、拳套、金大劍等，皆可錄製與回放 |
-| Guju | 使用者真實世界選區 690,-600～760,-540（Y 40～130）；假人自動放在 724,67,-570 |
+| Shadowbox | 使用者真實世界選區 690,-600～760,-540（Y 40～130）；假人自動放在 724,67,-570 |
 | 回放成本 | 蒙皮約 1,400 個頂點／幀，CPU 負擔可忽略 |
 
 ## 限制
@@ -172,7 +172,7 @@ stopServer=true
 - 只錄假人的身體與武器。刀光、粒子和音效只存在於遊戲畫面，不在伺服器記憶體中，需要另外用客戶端錄製（Create 擷取那條路徑）。
 - 目前只有 1.20.1 Forge 版；1.21.1 NeoForge 版尚未製作。
 - 需要客戶端按鍵條件的招式（方向技、蹲下蓄力、雙擊衝刺）尚未演示。
-- Nightfall 的特效實體（例如 Crescent Moon 的守護者和領域）有錄進 `entities`，但 Guju 還不會畫出來，因為它們是 GeckoLib 模型。
+- Nightfall 的特效實體（例如 Crescent Moon 的守護者和領域）有錄進 `entities`，但 Shadowbox 還不會畫出來，因為它們是 GeckoLib 模型。
 - 粒子、Effekseer 特效（`effeks/`）、GeckoLib 特效實體和全螢幕 shader 只在遊戲客戶端產生，伺服器錄不到；要看到這些，需要實際錄製遊戲客戶端畫面。
 - 沒有放置木樁靶子；招架只用一下不留在世界中的攻擊觸發。
 - 平地測試世界錄到的方塊不會蓋到你的選區上，只回放假人。

@@ -4,26 +4,26 @@
 
 ## 安裝與測試
 
-1. 解壓桌面 ZIP，執行 `Guju.exe`。保留同目錄的 PCK 和 runtime 資料夾。
-2. 將附帶的 `guju-capture-1.20.1-0.1.0.jar` 放進 **1.20.1 Forge 客戶端**的 `mods` 資料夾，與 Create 一起啟動。伺服器不需要安裝擷取器。
+1. 解壓桌面 ZIP，執行 `Shadowbox.exe`。保留同目錄的 PCK 和 runtime 資料夾。
+2. 將附帶的 `shadowbox-capture-1.20.1-0.1.0.jar` 放進 **1.20.1 Forge 客戶端**的 `mods` 資料夾，與 Create 一起啟動。伺服器不需要安裝擷取器。
 3. 在遊戲中輸入 `/flywheel backend` 查看原設定，再輸入 `/flywheel backend flywheel:off`，讓 Create 使用一般渲染器。擷取完成後可設回原值；使用預設設定者可輸入 `/flywheel backend DEFAULT`。
 4. 在遊戲中設定四角（順時針或逆時針）：
 
    ```text
-   /guju corner 1 0 30
-   /guju corner 2 30 30
-   /guju corner 3 30 0
-   /guju corner 4 0 0
-   /guju height all
-   /guju capture
+   /shadowbox corner 1 0 30
+   /shadowbox corner 2 30 30
+   /shadowbox corner 3 30 0
+   /shadowbox corner 4 0 0
+   /shadowbox height all
+   /shadowbox capture
    ```
 
-   `/guju corner 1` 不加 X/Z 時使用玩家腳下座標。自訂高度例如 `/guju height 60 100`，上下限都包含。
-5. 檔案存到此遊戲實例的 `guju-captures` 資料夾。桌面程式按「開啟遊戲擷取檔」選取 `.guju`，不需要再挑 Minecraft JAR。
+   `/shadowbox corner 1` 不加 X/Z 時使用玩家腳下座標。自訂高度例如 `/shadowbox height 60 100`，上下限都包含。
+5. 檔案存到此遊戲實例的 `shadowbox-captures` 資料夾。桌面程式按「開啟遊戲擷取檔」選取 `.shadowbox`，不需要再挑 Minecraft JAR。
 
 ## 動畫錄製
 
-`/guju animate 12 2` 錄製 12 幀，每次擷取後至少等待 2 個遊戲 tick，再擷取下一幀。桌面按「播放／暫停擷取動畫」循環播放。可用 `/guju cancel` 取消尚未完成的錄製。
+`/shadowbox animate 12 2` 錄製 12 幀，每次擷取後至少等待 2 個遊戲 tick，再擷取下一幀。桌面按「播放／暫停擷取動畫」循環播放。可用 `/shadowbox cancel` 取消尚未完成的錄製。
 
 每一幀保存實際渲染器輸出的模型和當時 GPU 材質，因此可以記錄液體紋理、機械轉動、生物姿勢與形變，不要求每幀模型的頂點數相同。這是有限長度的錄影，不會在桌面重新執行紅石、流體或模組邏輯。播放按照設定間隔；較大的擷取可能停頓、跳過中間動作，循環尾端可能不連續。動畫幀數 2～120、間隔 1～200 ticks。
 
@@ -40,9 +40,9 @@
 
 ## 開發驗證
 
-- `dotnet run --project tests/Guju.CaptureTests -- /tmp/fixture.guju`：擷取格式及損壞／外部引用拒絕測試。
-- `dotnet run --project tests/Guju.AreaTests`：選區、原始實體資料、乘客、UUID 去重、來源檔案不變。
-- Godot `res://tests/CaptureSmoke.tscn -- <capture.guju>`：實際匯入網格；有動畫時檢查換幀能切換幾何。
+- `dotnet run --project tests/Shadowbox.CaptureTests -- /tmp/fixture.shadowbox`：擷取格式及損壞／外部引用拒絕測試。
+- `dotnet run --project tests/Shadowbox.AreaTests`：選區、原始實體資料、乘客、UUID 去重、來源檔案不變。
+- Godot `res://tests/CaptureSmoke.tscn -- <capture.shadowbox>`：實際匯入網格；有動畫時檢查換幀能切換幾何。
 - `capture/forge-1.20.1/gradlew build`：Java 17、Forge 編譯與正式名稱重映射。
 - `-PcaptureSmoke -PsmokeLibraries=<directory>` 是獨立開發用的遊戲測試入口，使用本機重映射的 Create／依賴 JAR，建立測試世界、擺放測試物件並擷取。測試程式不納入一般發行包。
 
