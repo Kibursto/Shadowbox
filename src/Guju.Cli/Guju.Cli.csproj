@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- 命令列工具：M0 生活痕跡盤點、M1 快照產生 -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>guju</AssemblyName>
+    <RootNamespace>Guju.Cli</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Guju.Core\Guju.Core.csproj" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,116 @@
+// This is a minimal setup of a Forge mod workspace.
+// For complex examples (including AccessTransformers, Jar-in-Jar, and Mixin), see our examples repository.
+// https://github.com/MinecraftForge/MDKExamples
+
+plugins {
+    id 'java'
+    id 'idea'
+    id 'eclipse'
+    id 'net.minecraftforge.gradle' version '[7.0.3,8)'
+}
+
+version = '0.2.3'
+base { archivesName = 'guju-capture-1.21.8' }
+group = 'dev.guju'
+
+// Mojang ships Java 21 to end users in 1.20.5+, so your mod should target Java 21.
+java.toolchain.languageVersion = JavaLanguageVersion.of(21)
+
+// Include generated resources
+sourceSets.main.resources { srcDir 'src/generated/resources' }
+
+minecraft {
+    mappings channel: 'official', version: '1.21.8'
+
+    runs {
+        configureEach {
+            workingDir = layout.projectDirectory.dir('run')
+            mods { register('guju_capture') { source sourceSets.main } }
+
+            systemProperty 'eventbus.api.strictRuntimeChecks', 'true'
+            systemProperty 'forge.enabledGameTestNamespaces', 'guju_capture'
+        }
+
+        register('client')
+
+        register('server') {
+            args '--nogui'
+            if (project.hasProperty('gujuObservationRunDir')) {
+                workingDir = file(project.property('gujuObservationRunDir'))
+                jvmArgs '-Xmx2G'
+            }
+        }
+
+        register('gameTestServer')
+
+        register('data') {
+            workingDir = layout.projectDirectory.dir('run-data')
+
+            args '--mod', 'guju_capture', '--all', '--output', layout.projectDirectory.dir('src/generated/resources'), '--existing', layout.projectDirectory.dir('src/main/resources')
+        }
+    }
+}
+
+repositories {
+    minecraft.mavenizer(it) // In Kotlin, it = this
+    maven fg.forgeMaven
+    maven fg.minecraftLibsMaven
+    mavenCentral()
+}
+
+dependencies {
+    implementation minecraft.dependency('net.minecraftforge:forge:1.21.8-58.1.26')
+    annotationProcessor 'net.minecraftforge:eventbus-validator:7.0.1'
+}
+
+tasks.withType(JavaCompile).configureEach {
+    // Use the UTF-8 charset for Java compilation
+    // This is done by default in Java 18+, but this ensures it no matter the Java or Gradle version
+    options.encoding = 'UTF-8'
+}
+
+if (project.hasProperty('captureSmoke')) {
+    sourceSets.main.java.srcDir 'src/smoke/java'
+    minecraft.runs.named('client') {
+        systemProperty 'guju.captureSmoke', 'true'
+        args '--width', '480', '--height', '270'
+        jvmArgs '-Xmx2G'
+    }
+}
+
+// Forge 58's classpath discovery scans each output directory as a mod root.
+// Keep resources and compiled classes together so mods.toml and @Mod are discovered together.
+sourceSets.main.output.resourcesDir = layout.buildDirectory.dir('classes/java/main').get().asFile
+tasks.named('processResources') { mustRunAfter tasks.named('compileJava') }
+tasks.named('jar') { duplicatesStrategy = DuplicatesStrategy.EXCLUDE }
+
+tasks.register('observerJar', Jar) {
+    archiveBaseName = 'guju-observer-1.21.8'
+    archiveVersion = ''
+    from(sourceSets.main.output) {
+        include 'dev/guju/capture/GujuCapture.class', 'dev/guju/capture/ServerObservation*.class'
+    }
+    from('src/observation/resources')
+    from('src/main/resources') { include 'pack.mcmeta' }
+}
+
+sourceSets {
+    pngCheck {
+        compileClasspath += sourceSets.main.output
+        runtimeClasspath += sourceSets.main.output
+    }
+}
+tasks.register('verifyPng', JavaExec) {
+    dependsOn tasks.named('pngCheckClasses')
+    classpath = sourceSets.pngCheck.runtimeClasspath
+    mainClass = 'dev.guju.capture.PngEncoderCheck'
+}
+tasks.named('check') { dependsOn tasks.named('verifyPng') }
+
+tasks.register('verifySpool', JavaExec) {
+    dependsOn tasks.named('pngCheckClasses')
+    classpath = sourceSets.pngCheck.runtimeClasspath
+    mainClass = 'dev.guju.capture.BinarySpoolCheck'
+    maxHeapSize = '32m'
+}
+tasks.named('check') { dependsOn tasks.named('verifySpool') }

@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="zh-Hant">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>故居 Guju｜開發總誌 2026-11-26</title>
+<style>
+:root{color-scheme:light;--text:#1b2524;--muted:#50645f;--border:#d5dfda;--bg:#f6f8f6;--accent:#225f4f}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:16px/1.7 system-ui,"Microsoft JhengHei",sans-serif}main{max-width:1040px;margin:auto;padding:32px 24px 64px}header{padding-bottom:18px;border-bottom:1px solid var(--border)}h1,h2,h3{line-height:1.25}h1{font-size:2.3rem;margin:8px 0}h2{font-size:1.55rem;margin:34px 0 12px}h3{font-size:1.15rem;margin:22px 0 8px}p,ul,ol{margin:10px 0 15px}nav{display:flex;gap:8px 16px;flex-wrap:wrap;padding-top:14px}a{color:var(--accent)}small,.muted{color:var(--muted)} code{overflow-wrap:anywhere;background:#e8efeb;padding:1px 4px;border-radius:4px}.scroll{overflow:auto}table{width:100%;border-collapse:collapse;background:white;font-size:.95rem}th,td{text-align:left;vertical-align:top;padding:9px 11px;border-bottom:1px solid var(--border)}th{background:#e6eee9}td:first-child{min-width:9em}strong{font-weight:700}li+li{margin-top:6px}@media print{body{background:white}main{max-width:none;padding:0}h2,h3{break-after:avoid}}
+</style>
+<main>
+<header>
+<small>專案封存 · 2026-11-26</small>
+<h1>故居 Guju 開發總誌</h1>
+<p>保存你住過的 Minecraft 世界，在桌面重訪原本的地形、生物、生活痕跡和機器。原始世界全程唯讀，桌面的動作、容器變化和機器推演使用獨立狀態。</p>
+<nav aria-label="章節"><a href="#files">封存檔案</a><a href="#requirements">使用者要求</a><a href="#versions">全部版本</a><a href="#design">構思與原理</a><a href="#issues">錯誤與驗證</a><a href="#next">目前進度與驗收</a></nav>
+</header>
+
+<section id="files">
+<h2>封存檔案</h2>
+<ul>
+  <li><strong>版本套件</strong>保存工作區中全部 11 個 Windows ZIP、5 個遊戲擷取 JAR 及 1 個 Forge 觀測 JAR。舊版供追溯，現在可直接使用的是 <code>Guju-Windows-x64-local-simulation.zip</code>。</li>
+  <li><strong>Guju-原始碼與現有文件-2026-11-26.zip</strong>保存當前工作區源碼、腳本、測試、十份既有設計／操作／驗證文件及 Git 差異，含尚未提交但已用於原型的檔案。</li>
+  <li><strong>Guju-歷史.bundle</strong>保存可取得的 Git 提交與分支。歷史由兩個匯入提交構成，個別舊版本的逐版提交未保留。可用 <code>git clone Guju-歷史.bundle</code> 開啟。要重建本期工作區，請用原始碼 ZIP。</li>
+  <li><strong>Guju-測試擷取與畫面證據.zip</strong>包含 7 份隔離測試場景的 <code>.guju</code>、兩份 Forge 觀測樣本、早期渲染畫面及四張本次專案的 Windows 回報截圖。</li>
+  <li><strong>Guju-本次驗證.txt</strong>是封存時重跑的建置和測試輸出。<strong>SHA256SUMS.txt</strong>列出版本及封存檔案的雜湊。原始世界、原版客戶端 JAR、本機憑證和建置快取未收錄。</li>
+</ul>
+</section>
+
+<section id="requirements">
+<h2>使用者要求與決定</h2>
+<ol>
+  <li><strong>保存原世界和生活痕跡。</strong>以四角 X/Z 加高度選區，可回看地形、箱子、告示牌、寵物等。早期設計另包括日夜、天氣、時間軸、導覽、履歷和告別文字，這些完整構思詳見 <code>docs/design.md</code>。</li>
+  <li><strong>大範圍和低資源。</strong>目標是在約 2 GB 條件下處理大型擷取，桌面也要低資源。實測使用者主世界選區四角依序為 <code>511,-688</code>、<code>800,-688</code>、<code>800,-461</code>、<code>511,-461</code>。含邊界為 290 × 228 格、300 個 chunk；全高度 Y −64 至 319 為 25,390,080 個位置。Java heap 上限、桌面程序 RAM、GLB 格式上限須分別衡量。</li>
+  <li><strong>機器人扮演生活，原世界唯讀。</strong>走路、開箱、拿道具和放置可作為演出。例子是從箱 A 拿物品搬到箱 B，原箱內容保持原樣。若未來要驗證漏斗或箱滿，庫存變更放在 Guju 的記憶體副本，與原箱分離。</li>
+  <li><strong>原有物件優先。</strong>使用者修正早期只加入一個機器人和最多八頭牛的做法，要求顯示原選區真實數量和座標，包括村民、生物、液體、箱子等。後續觀測及本機版沿用原世界資料。</li>
+  <li><strong>日常由桌面自行推算。</strong>使用者接受第一階段先運行原有常見生物及液體，複雜機械後補。Java/Forge 可作開發用參考，同版客戶端 JAR 可提供材質。桌面本機模式可獨立啟動，行為每次依路線和環境更新。</li>
+  <li><strong>已有關機截圖可後補機器。</strong>先保存全景，另外擷取機器啟動、循環、停機，按世界座標套回同一區域。實作要能局部替換原網格，避免爆掉的石頭或移走的零件仍舊畫在底下。</li>
+  <li><strong>批次處理多台與複雜啟動。</strong>可從候選拉桿批次測試，每組從同一副本起點重置。世吞等可示範一次，記錄放紅石塊、等待部件到位、移到拉桿再啟動。條件可用特定方塊狀態或手動標記；無穩定週期可存為一次性片段。</li>
+  <li><strong>接近原版外觀、行為和版本特性，避免漏 bug。</strong>村民需完整貼圖及可見運動，其他生物和方塊實體需專屬模型。地表應正確遮擋。刷石機要能按真實狀態由拉桿、紅石、活塞到 TNT、流體和容器接續運作。已選定的方向是用模組記錄原版事件作比較，再由桌面獨立推算已驗證的規則。</li>
+</ol>
+</section>
+
+<section id="versions">
+<h2>版本與測試包</h2>
+<div class="scroll"><table>
+<thead><tr><th>版本或檔名識別</th><th>用途和已知限制</th></tr></thead>
+<tbody>
+<tr><td>設計草稿 0.1／M0</td><td>夢想與里程碑、唯讀 CLI、<code>level.dat</code>、檔案／維度盤點及 JSON。無獨立 0.1 發行包或逐版原始碼標籤存於目前 Git。保留未標版號的 <code>Guju-Windows-x64.zip</code> 作早期桌面套件，不擅自指定它為 0.1。</td></tr>
+<tr><td>桌面 0.2</td><td>四角選區、維度、全高度或自訂 Y、區域統計與 JSON 匯出。缺資料與空氣分開。</td></tr>
+<tr><td>桌面 0.3</td><td>色塊 3D、環繞、平移、縮放及俯視。</td></tr>
+<tr><td>桌面 0.4</td><td>讀本機客戶端 JAR 的 blockstate、模型和貼圖，含生態域著色及材質動畫。</td></tr>
+<tr><td>桌面 0.5</td><td>移除當時的預覽固定選區上限、分組輸出網格。原路徑多為一次載入，仍有 OOM 風險。後來的「選區原況」有獨立的 8,000 萬格包圍盒限制。</td></tr>
+<tr><td>桌面 0.6／擷取 1.20.1-0.1.0</td><td>Forge 1.20.1 與 Create 測試，<code>.guju</code> 靜態和逐幀匯入、模組資源疊加。測試用 Create 6.0.8，Flywheel 關閉以走一般渲染路徑。特殊 GPU 路徑、附加模組和所有外觀尚未覆蓋。</td></tr>
+<tr><td>桌面 0.7／擷取 1.21.8-0.2.0</td><td>Forge 58.1.26 的原版擷取，60 FPS 目標、實際時間戳、只顯示當前幀；早期實測 14.72 samples/s。</td></tr>
+<tr><td>擷取 1.21.8-0.2.1</td><td>隔離非有限座標、顏色和 UV，跳過損壞 primitive 並記下來源。</td></tr>
+<tr><td>擷取 1.21.8-0.2.2</td><td>GLB BIN 磁碟暫存、串流打包與記憶體餘裕檢查。隔離測試以 2 GiB heap 捕捉 60 幀，9.90 samples/s。</td></tr>
+<tr><td>擷取 1.21.8-0.2.3</td><td>記憶體不足時請求一次 GC 並重查，64 KiB 分段寫入。隔離測試以 2 GiB heap 捕捉 120 幀，8.95 samples/s。</td></tr>
+<tr><td><code>…-life.zip</code></td><td>第一個本機生活原型，32 × 32 格、額外機器人與最多八頭牛、巡遊和驚嚇。使用者要求沿用原生物後，這條舊路徑已由新版本取代。</td></tr>
+<tr><td><code>…-observation.zip</code><br><code>guju-observer-1.21.8.jar</code></td><td>完整選區原況、Forge 無畫面世界副本、JSON 即時觀測。渲染最初是簡化色塊，Java 執行實際方塊／實體規則。</td></tr>
+<tr><td><code>…-observation-motion.zip</code></td><td>沿用 JAR 材質、村民基本模型及步態、穩定實體 ID、取樣間插值、「跟拍村民」與移動計數。沿用觀測模組。</td></tr>
+<tr><td><code>…-local-simulation.zip</code></td><td>現行桌面版。開選區後可按「開始本機推算」，自己運行原有生物和水／岩漿。可暫停、恢復及跟拍村民，沿用原材質預覽。保留 Forge 觀測入口作參考。</td></tr>
+</tbody></table></div>
+</section>
+
+<section id="design">
+<h2>實現原理與設計取捨</h2>
+<h3>由存檔重建世界</h3>
+<p><code>AreaInventory.cs</code> 與 <code>SceneEntities.cs</code> 唯讀解開 NBT／Anvil，將四角裁剪套到 chunk 座標和高度。方塊依調色盤恢復狀態，實體依原座標與 UUID 載入，方塊實體帶 NBT。缺少或讀取失敗的資料與已知空氣分開。<code>SavedWorldContents.cs</code> 每格以 16-bit 調色盤索引存下地形。<code>MinecraftAssets.cs</code> 與 <code>TexturedMeshBuilder.cs</code> 由使用者本機 Java 客戶端 JAR 或資源包解析模型、UV、材質與著色，Godot 批次繪製。</p>
+<h3>遊戲內 capture 與素材對位</h3>
+<p><code>ClientCapture.java</code> 在客戶端重呼叫方塊、液體、生物和方塊實體渲染器，由 <code>SceneBuffer.java</code> 在送進 GPU 前接住位置、UV、顏色等資料。<code>GlbWriter.java</code> 讀已載入貼圖、內嵌 PNG，把 <code>scene.glb</code> 和含選區、時間戳、覆蓋警告的 <code>manifest.json</code> 打包。Forge 1.21.8 會按實際取樣時間播放，截下來的是幾何與材質影格。</p>
+<p>獨立機器片段可由兩份選區最小 X／Y／Z 換算定位，材質和動畫只在需要時載入。要實際融合，背景需按區塊或區段拆節點，替換機器覆蓋區，而現行歷史 <code>.guju</code> 中不少幾何已按渲染類型合批。長距離設備可按經過的 chunk 保存視覺差異、最後狀態與時間。這個融合管線屬於待實作設計。</p>
+<h3>Forge 觀測與桌面本機</h3>
+<p><code>prepare_observation.py</code> 將來源複製到全新目錄，觀測模組只在有副本標記和設定的世界啟動。<code>ServerObservation.java</code> 記下已載入區塊、原實體／方塊實體狀態及 Minecraft 的流速，原子替換 <code>guju-observation.json</code>。桌面檢查維度、四角順序和高度，使用 UUID 連接取樣，對可見變化做插值。</p>
+<p><code>LocalSimulation.cs</code> 用已知地形、支撐與淨空，在鏡頭附近為原有常見生物找路，魚和魷魚可在可通過的水格選路。<code>LocalLiquids.cs</code> 維持來源及含水方塊，用分 chunk 佇列更新流動和退去，集中於附近區塊，以分批刷新避免每個 tick 都重建所有液面。<code>ObservedActors.cs</code> 兼用在兩種模式中。原存檔、推算副本、畫面分開；桌面關閉後本機版重新從原存檔開始。</p>
+<h3>2 GB 和大區域的後續做法</h3>
+<p>擷取目前先收完整一幀再落磁碟，單幀頂點、PNG 暫存和 GLB 匯入仍有峰值。下一步可按 16 × 16 × 16 chunk section 和頂點量分批落盤，共用世界原點並保留鄰接資料；背景和機器採小 GLB 或可分區讀取的網格。大於客戶端已載入範圍的區域需分區載入，靜態可續做；動態要維持同一幀的時間一致性。磁碟、JVM heap、程序整體 RAM 和 GPU 記憶體應分別驗收。</p>
+<p>推算耗時依機器觀察時間和實際 tick/s。當作容量估算，10 台機器各測 30 秒遊戲時間，20／10／5 tick/s 約需 5／10／20 分鐘的純推演，載入、重置、輸出另計。這個例子屬估算，未量度使用者的全部機器。</p>
+<h3>由事件推演機器</h3>
+<p>優先採同版 Minecraft 及模組跑隔離副本作參考，記錄 tick、座標、事件與狀態差異。對簡單開關可批測，對放置紅石塊、等待部件到位、撥拉桿等複合啟動，可由一次示範產生操作和條件。只保存變化的方塊、實體和關鍵幀，桌面可差量重繪。單次原版運行所產生的軌跡可用作參考；桌面即時決策才會讓生物回應當下路徑和事件。</p>
+<p>刷石機驗收鏈為拉桿／紅石更新、活塞事件、點燃的 TNT 實體和引信、爆炸後鵝卵石掉落、水道搬運、漏斗冷卻及容量、箱內轉移、水與岩漿補石，最後由實際裝置觸發下一輪。先核對有限 TNT 的一次循環，再加入版本與裝置限定的複製時序。GUI 和角色只展示事件及局部結果；原世界的箱子與方塊不受影響。</p>
+</section>
+
+<section id="issues">
+<h2>錯誤、修正與證據</h2>
+<div class="scroll"><table>
+<thead><tr><th>回報或故障</th><th>調查、修正及驗證範圍</th></tr></thead>
+<tbody>
+<tr><td>擷取遇到非有限頂點</td><td>1.21.8 的 0.2.1 隔離 NaN／Infinity 三角形或四邊形，也清掉不完整的尾組。回歸檢查來源邊界、UV、色值和相鄰正常幾何。來源 <code>docs/vanilla-1.21.8-validation.md</code>。</td></tr>
+<tr><td>2 GiB heap 動畫 OOM</td><td>0.2.1 的 <code>GlbWriter.view</code>／<code>ByteArrayOutputStream</code> 擴容造成崩潰。0.2.2 改磁碟暫存與串流寫檔。低記憶體測試用 32 MiB heap 寫 128 MiB BIN，只驗證寫檔元件。</td></tr>
+<tr><td>10/120 幀觸發記憶體保護</td><td>0.2.3 先請求一次 GC，再量測餘裕；仍不足就安全中止。降低暫存陣列峰值。使用者原選區未經這次整合測試。</td></tr>
+<tr><td>60 FPS 取樣未達標</td><td>60 FPS 是目標。已記錄 14.72、10.76、9.90、8.95 samples/s，條件和版本不同。保留真實時間戳，桌面刷新率和捕捉速度分開。</td></tr>
+<tr><td>Forge 端 JSON 座標型別</td><td>初次即時觀測把箱子和液體格的整數座標寫成小數，C# 整數解析失敗。改用 BlockPos 整數序列化，重新運行真實 Forge 並通過 Godot 匯入。</td></tr>
+<tr><td>啟動與匯出環境</td><td>測試環境需要重新準備 Java 21、.NET 8 及 Godot 4.7.2；Forge 首次啟動要確認 EULA。Godot 直寫 Windows 掛載磁碟時模板複製失敗，改在 Linux 暫存檔案系統完成匯出再搬運並驗證 SHA-256。觀測 JAR 以已映射的 Forge 依賴編譯並實際啟動。</td></tr>
+<tr><td>Windows 副本路徑已存在</td><td>第一次中斷可能留下半成目錄；腳本要求新目的地。回報畫面顯示錯誤訊息，後一次輸出 <code>C:Guju-Server</code> 表明副本準備成功。</td></tr>
+<tr><td>工作區下載連結打不開</td><td>改透過 Seafile 私人資料庫上傳並下載驗證。之前使用「Minecraft App Dev」供交付，本次完整封存放「Minecraft App」。</td></tr>
+<tr><td>原型加入了示範物件</td><td>早期 life 版與使用者原意有差距。選區原況、Forge 觀測、本機推算已使用原存檔既有實體，保留數量和位置。舊版供追溯。</td></tr>
+<tr><td>即時畫面色塊、看不清村民移動</td><td>觀測材質及跟拍版加入原版資源、位置插值、鏡頭拉近與移動計數。原有測試樣本的村民確實移動。其他生物及特殊方塊仍可用簡化模型。</td></tr>
+<tr><td>使用者實測本機村民未移動</td><td>Windows 回報畫面本機 tick 3,210，附近推算 36、當次移動村民 0，原選區讀出 410 實體、71 村民、1,042 方塊實體、360 箱、147,349 液體格。一次 0 不能確認全部村民長期不動。現行尋路用整格支撐與淨空；地毯、半磚、門、床和水格屬優先診斷場景。個別村民根因未確認，未發布修正。</td></tr>
+<tr><td>生物貼圖不完整、模型皆方塊</td><td>村民目前為簡化幾何及底圖，職業／生態域衣服層和細部 UV 缺漏。其他生物、箱子和特殊方塊尚未全面重建。畫面中的紫黑區塊需依資源告警或座標確認缺少哪個材質／模型。</td></tr>
+<tr><td>地表漏面／看見地底</td><td>已定位現有管線一個風險：先以方塊是否存在篩表面，後面才做模型級遮擋。玻璃、半磚、空隙及不規則鄰接面可能需要保留。仍需用實際座標重現，區分本來透明的方塊和真正漏面。</td></tr>
+</tbody></table></div>
+<p>使用者另一張 Windows 畫面證明 Forge 觀測連到 300/300 chunk，該次畫面顯示 408 實體、71 村民、1,042 方塊實體、360 箱子和 145,298 液體格。這是讀到即時資料的證據；數量只對應該次取樣。早期 32 × 32 本機原型約 427 MiB 的量測與後續合成 300 chunk 材質測試約 535 MiB 的量測，各自只覆蓋當時測試場景，未證明使用者原世界運行所有功能的記憶體上限。</p>
+</section>
+
+<section id="next">
+<h2>目前進度與驗收順序</h2>
+<h3>已驗證</h3>
+<ul>
+<li>唯讀導入、四角／高度選區、原實體與方塊實體統計、材質預覽、GLB 內嵌材質與動畫讀取。</li>
+<li>原版小世界的 Forge 取樣已看到原有村民在兩個 tick 位置不同，桌面驗證插值、跟拍和顯示。另一端對端樣本讀到 2 生物、9 方塊實體、19 液體格；來源雜湊一致。</li>
+<li>本機模式的隔離存檔驗證原有村民行走、液體來源擴散、選區邊界、遠處暫停、原檔案不變。Windows 使用者已開啟跟拍／本機 UI，實際大選區的村民行為仍待調查。</li>
+</ul>
+<h3>未完成</h3>
+<ol>
+<li><strong>修正可見面與生物碰撞。</strong>用方塊每個方向的遮擋形狀決定保留的幾何，分開 opaque／cutout／blend；加入村民選路診斷，按地毯、台階、半磚、門、床、圍欄和生物寬高驗證。先取使用者出問題的最小區域，再回到 300 chunk 場景。</li>
+<li><strong>補模型與材質。</strong>村民補職業、類型、頭／手／腿及貼圖層；牛、羊、雞等補專屬模型。箱子和漏斗優先接入方向及動畫，後續到旗幟、告示牌、床、頭顱和模組模型。</li>
+<li><strong>實作一台可重現的刷石機。</strong>建立排程隊列、實體物理、爆炸、流體接觸和容器庫存狀態。對照原版事件順序，覆蓋正常連跑、箱滿、中途停機、停機後重啟、選區邊界與液體延遲。針對 TNT 複製保留 Minecraft 版本、模組配置和實際機器重現步驟。</li>
+<li><strong>多機器、複合示範和長距離。</strong>基於第一台可驗證的機器，補批次觸發、操作條件、衝突區域和局部動畫融合。世吞要按原版啟動條件與區塊載入驗證，避免將一次示範當成全部情況。</li>
+<li><strong>驗收資源和相容性。</strong>以真實 300 chunk Windows 場景量峰值 RAM、CPU、材質載入、液體更新、記憶體／磁碟上限。比較 Minecraft 同版副本與本機模式的第一個分歧 tick。每項結果附輸入版本、區域、樣本和已測條件。</li>
+</ol>
+<p class="muted">目前只有已列出的場景和規則通過驗證。完整原版行為、模組相容性及版本特定邊界仍須逐個測試。</p>
+</section>
+</main>
+</html>

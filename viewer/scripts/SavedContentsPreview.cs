@@ -1,0 +1,207 @@
+using Godot;
+using Guju.Core;
+
+namespace Guju.Viewer;
+
+internal static class SavedContentsPreview
+{
+    public static Node3D Build(SavedWorldContents contents, int originX, int originZ, bool includeFluids = true, bool includeEntities = true,
+        IReadOnlyDictionary<string, TextureInfo>? fluidSkins = null, IReadOnlyDictionary<string, Texture2D>? blockTextures = null)
+    {
+        var result = new Node3D { Name = "SavedContents" };
+        var entities = includeEntities ? contents.Scene.Entities ?? [] : [];
+        var blockEntities = contents.Scene.BlockEntities ?? [];
+
+        foreach (var group in entities.GroupBy(e => e.Id))
+        {
+            var (size, color) = group.Key switch
+            {
+                "minecraft:villager" or "minecraft:wandering_trader" => (new Vector3(.52f, 1.7f, .42f), new Color("b88b61")),
+                "minecraft:cow" or "minecraft:mooshroom" => (new Vector3(.7f, 1.2f, 1.12f), new Color("694c3d")),
+                "minecraft:sheep" => (new Vector3(.65f, 1.1f, 1f), new Color("ede6d3")),
+                "minecraft:pig" => (new Vector3(.65f, .85f, .95f), new Color("e6979d")),
+                "minecraft:item" or "minecraft:experience_orb" => (Vector3.One * .24f, new Color("ecca61")),
+                _ => (Vector3.One * .55f, new Color("8ca7a5"))
+            };
+            AddInstances(group.Key, size, color, group.Select(entity =>
+            {
+                float width = entity.Data["Width"]?.GetValue<float>() ?? size.X;
+                float height = entity.Data["Height"]?.GetValue<float>() ?? size.Y;
+                var scale = new Vector3(width / size.X, height / size.Y, width / size.X);
+                return new Transform3D(new Basis(Vector3.Up, -Mathf.DegToRad(entity.Yaw)).Scaled(scale),
+                    At(entity.X, entity.Y + height / 2, entity.Z));
+            }));
+        }
+
+        // Blocks drawn by block-entity renderers (chests, beds, signs…) use vanilla model geometry and the client's
+        // entity textures; everything else with a block entity (hoppers, furnaces…) is part of the terrain mesh.
+        var builders = new Dictionary<string, EntityMeshBuilder>();
+        var drawn = new Dictionary<string, int>();
+        foreach (var entity in blockEntities)
+        {
+            if (contents.Terrain.Block((int)entity.X, (int)entity.Y, (int)entity.Z) is not { } state ||
+                !SavedWorldContents.DrawnByEntityRenderer(state.Id)) continue;
+            BlockEntityModels.Add(state, At((int)entity.X, (int)entity.Y, (int)entity.Z), (texture, width, height) =>
+            {
+                if (texture[0] != '#' && blockTextures?.ContainsKey(texture) != true) texture = "#a77b46";
+                if (!builders.TryGetValue(texture, out var builder))
+                    builders[texture] = builder = new EntityMeshBuilder(width, height);
+                return builder;
+            });
+            drawn[entity.Id] = drawn.GetValueOrDefault(entity.Id) + 1;
+        }
+        foreach (var (texture, builder) in builders)
+        {
+            if (builder.IsEmpty) continue;
+            var material = texture[0] == '#'
+                ? EntityMeshBuilder.Skin(null, new Color(texture))
+                : EntityMeshBuilder.Skin(blockTextures![texture]);
+            result.AddChild(new MeshInstance3D { Name = "BlockEntity " + texture.Replace(':', '_').Replace('/', '_'),
+                Mesh = builder.Commit(material) });
+        }
+        result.SetMeta("block_entities_drawn", drawn.Values.Sum());
+
+        if (!includeFluids) return result;
+        var liquids = new Node3D { Name = "SavedFluids" };
+        result.AddChild(liquids);
+        var index = contents.Fluids.ToDictionary(f => (f.Block.X, f.Block.Y, f.Block.Z));
+        foreach (var group in contents.Fluids.GroupBy(f => f.Kind))
+        {
+            var vertices = new List<Vector3>();
+            var indices = new List<int>();
+            var arrows = new List<Vector3>();
+            var uv = new List<Vector2>();
+            foreach (var fluid in group)
+            {
+                var b = fluid.Block;
+                bool covered = index.TryGetValue((b.X, b.Y + 1, b.Z), out var above) && above.Kind == fluid.Kind;
+                float height = covered ? 1f : (float)fluid.Height;
+                var corner = At(b.X, b.Y + height, b.Z);
+                if (!covered)
+                {
+                    AddQuad(corner, corner + Vector3.Right, corner + Vector3.Right + Vector3.Back,
+                        corner + Vector3.Back);
+                    AddArrow(corner + new Vector3(.5f, .025f, .5f),
+                        new Vector3((float)fluid.FlowX, 0, (float)fluid.FlowZ), Vector3.Up);
+                }
+
+                foreach (var (dx, dz, offset, span) in FluidSides)
+                {
+                    int x = b.X + dx, z = b.Z + dz;
+                    if (contents.Terrain.Occludes(x, b.Y, z)) continue;
+                    float bottom = 0;
+                    if (index.TryGetValue((x, b.Y, z), out var neighbor) && neighbor.Kind == fluid.Kind)
+                    {
+                        bool neighborCovered = index.TryGetValue((x, b.Y + 1, z), out var upper) &&
+                            upper.Kind == fluid.Kind;
+                        bottom = neighborCovered ? 1f : (float)neighbor.Height;
+                    }
+                    if (bottom >= height) continue;
+                    var top = corner + offset;
+                    var drop = Vector3.Down * (height - bottom);
+                    AddQuad(top, top + span, top + span + drop, top + drop);
+                    if (fluid.FlowY < -.05 && height - bottom > .5f)
+                    {
+                        var normal = new Vector3(dx, 0, dz);
+                        AddArrow(top + (span + drop) * .5f + normal * .025f, Vector3.Down, normal);
+                    }
+                }
+            }
+            var color = group.Key == "minecraft:water" ? new Color(.21f, .49f, .75f, .76f) : new Color("db5b24");
+            AddGeometry(liquids, vertices, indices, Mesh.PrimitiveType.Triangles, color, uv,
+                fluidSkins?.GetValueOrDefault(group.Key));
+            AddGeometry(liquids, arrows, [], Mesh.PrimitiveType.Lines, new Color("e7f6fa"));
+
+            void AddQuad(Vector3 a, Vector3 b, Vector3 c, Vector3 d)
+            {
+                int start = vertices.Count;
+                vertices.AddRange([a, b, c, d]);
+                uv.AddRange([new(0, 0), new(1, 0), new(1, 1), new(0, 1)]);
+                indices.AddRange([start, start + 1, start + 2, start, start + 2, start + 3]);
+            }
+
+            void AddArrow(Vector3 midpoint, Vector3 flow, Vector3 normal)
+            {
+                if (flow.LengthSquared() < .001f) return;
+                var direction = flow.Normalized();
+                var tip = midpoint + direction * .32f;
+                arrows.AddRange([midpoint - direction * .24f, tip,
+                    tip, tip - direction.Rotated(normal, .6f) * .13f,
+                    tip, tip - direction.Rotated(normal, -.6f) * .13f]);
+            }
+        }
+        return result;
+
+        Vector3 At(double x, double y, double z) => new((float)(x - originX), (float)y, (float)(z - originZ));
+        void AddInstances(string id, Vector3 size, Color color, IEnumerable<Transform3D> transforms)
+        {
+            var moves = transforms.ToArray();
+            var mesh = new BoxMesh { Size = size, Material = Material(color) };
+            var instances = new MultiMesh
+            {
+                TransformFormat = MultiMesh.TransformFormatEnum.Transform3D, Mesh = mesh, InstanceCount = moves.Length
+            };
+            for (int i = 0; i < moves.Length; i++) instances.SetInstanceTransform(i, moves[i]);
+            result.AddChild(new MultiMeshInstance3D { Name = id.Replace(':', '_').Replace('/', '_'), Multimesh = instances });
+        }
+    }
+
+    private static readonly (int X, int Z, Vector3 Offset, Vector3 Span)[] FluidSides =
+    [
+        (-1, 0, Vector3.Zero, Vector3.Back), (1, 0, Vector3.Right, Vector3.Back),
+        (0, -1, Vector3.Zero, Vector3.Right), (0, 1, Vector3.Back, Vector3.Right)
+    ];
+
+    public static bool IsChest(string id) => id is "minecraft:chest" or "minecraft:trapped_chest" or "minecraft:ender_chest";
+
+    private static void AddGeometry(Node3D parent, List<Vector3> vertices, List<int> indices, Mesh.PrimitiveType type, Color color, List<Vector2>? uv = null, TextureInfo? skin = null)
+    {
+        if (vertices.Count == 0) return;
+        var arrays = new Godot.Collections.Array();
+        arrays.Resize((int)Mesh.ArrayType.Max);
+        arrays[(int)Mesh.ArrayType.Vertex] = vertices.ToArray();
+        if (indices.Count > 0) arrays[(int)Mesh.ArrayType.Index] = indices.ToArray();
+        if (uv is not null) arrays[(int)Mesh.ArrayType.TexUV] = uv.ToArray();
+        var mesh = new ArrayMesh();
+        mesh.AddSurfaceFromArrays(type, arrays);
+        parent.AddChild(new MeshInstance3D { Mesh = mesh,
+            MaterialOverride = skin is null ? Material(color) : FluidMaterial(skin, color) });
+    }
+
+    private static ShaderMaterial FluidMaterial(TextureInfo image, Color color)
+    {
+        var shader = new Shader { Code = """
+            shader_type spatial;
+            render_mode unshaded, cull_disabled;
+            uniform sampler2D tex : source_color, filter_nearest;
+            uniform float frames = 1.0;
+            uniform float frame_time = 0.05;
+            uniform vec4 tint : source_color;
+            void fragment() {
+                float frame = mod(floor(TIME / frame_time), frames);
+                vec4 texel = texture(tex, vec2(UV.x, (clamp(UV.y, 0.0001, 0.9999) + frame) / frames));
+                ALBEDO = texel.rgb * tint.rgb;
+                ALPHA = texel.a * tint.a;
+            }
+            """ };
+        var material = new ShaderMaterial { Shader = shader };
+        material.SetShaderParameter("tex", image.Texture);
+        material.SetShaderParameter("frames", (float)image.Frames);
+        material.SetShaderParameter("frame_time", image.FrameTime);
+        material.SetShaderParameter("tint", color.A < 1f ? new Color(.42f, .66f, 1f, color.A) : Colors.White);
+        return material;
+    }
+
+    private static StandardMaterial3D Material(Color color) => new()
+    {
+        AlbedoColor = color, ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+        CullMode = BaseMaterial3D.CullModeEnum.Disabled,
+        Transparency = color.A < 1 ? BaseMaterial3D.TransparencyEnum.Alpha : BaseMaterial3D.TransparencyEnum.Disabled
+    };
+
+    private static Vector3 Facing(Voxel? block) =>
+        block?.Properties?.GetValueOrDefault("facing") switch
+        {
+            "east" => Vector3.Right, "west" => Vector3.Left, "north" => Vector3.Forward, _ => Vector3.Back
+        };
+}

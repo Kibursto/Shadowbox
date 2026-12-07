@@ -1,0 +1,33 @@
+modLoader="javafml"
+loaderVersion="[47,)"
+license="MIT"
+[[mods]]
+modId="guju_recorder"
+version="0.1.0"
+displayName="Guju Recorder"
+displayTest="IGNORE_ALL_VERSION"
+description='''Server-side recorder for Guju (method 3): records block changes, entities and Epic Fight poses straight from server memory every tick, and can spawn a demo bot. Use it only on a COPY of a world.'''
+[[dependencies.guju_recorder]]
+modId="forge"
+mandatory=true
+versionRange="[47.1.3,)"
+ordering="NONE"
+side="SERVER"
+[[dependencies.guju_recorder]]
+modId="minecraft"
+mandatory=true
+versionRange="[1.20.1]"
+ordering="NONE"
+side="SERVER"
+[[dependencies.guju_recorder]]
+modId="epicfight"
+mandatory=false
+versionRange="[20.0,)"
+ordering="AFTER"
+side="SERVER"
+[[dependencies.guju_recorder]]
+modId="invincible"
+mandatory=false
+versionRange="[20.14,)"
+ordering="AFTER"
+side="SERVER"

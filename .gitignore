@@ -21,3 +21,25 @@ Thumbs.db
 desktop.ini
 # Claude 記憶（Orca/手機 file explorer 用；真檔在 ~/.claude）
 claude-memory
+# .NET
+*.user
+.vs/
+.vscode/
+# Godot
+.godot/
+*.import
+# 測試用世界和輸出（不要提交真實存檔）
+*.guju
+
+# Desktop packages
+
+# Private derived preview from user world
+viewer/demo/*.res
+
+viewer/demo/*.json.gz
+
+# Forge capture builds and private runtime worlds
+capture/**/.gradle/
+capture/**/build/
+capture/**/run/
+

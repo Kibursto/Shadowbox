@@ -1,0 +1,9 @@
+<Project>
+  <!-- 所有 C# 專案共用的設定（包括 viewer/ 的 Godot 專案） -->
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+  </PropertyGroup>
+</Project>

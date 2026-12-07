@@ -1,0 +1,26 @@
+plugins { id 'net.minecraftforge.gradle' version '[6.0,6.2)' }
+group = 'dev.guju'
+version = '0.1.0'
+base { archivesName = 'guju-recorder-1.20.1' }
+java.toolchain.languageVersion = JavaLanguageVersion.of(17)
+minecraft {
+    mappings channel: 'official', version: '1.20.1'
+}
+// Epic Fight (required for the demo bot) and Invincible Lib (combo-tree weapons such as Epic Fight Nightfall) are
+// optional, compile-only dependencies and are never bundled. Put the user's own JARs into libs/ (or pass
+// -PepicFightLibs=<dir>): epic-fight-<ver>-mc1.20.1-forge.jar and epic-fight-invincible-lib-<ver>-mc1.20.1-forge.jar.
+def epicFightLibs = project.hasProperty('epicFightLibs') ? file(project.property('epicFightLibs')) : file('libs')
+repositories {
+    mavenCentral()
+    flatDir { dirs epicFightLibs }
+}
+dependencies {
+    minecraft 'net.minecraftforge:forge:1.20.1-47.4.0'
+    ['epic-fight', 'epic-fight-invincible-lib'].each { name ->
+        def jar = fileTree(epicFightLibs).files.find { it.name ==~ /${name}-\d.*-forge\.jar/ }
+        if (jar == null) throw new GradleException("${name} JAR not found in ${epicFightLibs} (${name}-<version>-mc1.20.1-forge.jar)")
+        compileOnly fg.deobf("guju.lib:${name}:${jar.name.substring(name.length() + 1, jar.name.length() - 4)}")
+    }
+}
+tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }
+jar.finalizedBy('reobfJar')

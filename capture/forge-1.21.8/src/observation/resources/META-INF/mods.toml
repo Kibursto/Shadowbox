@@ -1,0 +1,21 @@
+modLoader="javafml"
+loaderVersion="[58,)"
+license="MIT"
+[[mods]]
+modId="guju_capture"
+version="0.2.3"
+displayName="Guju World Observation"
+displayTest="IGNORE_SERVER_VERSION"
+description='''Dedicated server world observation for Guju.'''
+[[dependencies.guju_capture]]
+modId="forge"
+mandatory=true
+versionRange="[58.1.26,)"
+ordering="NONE"
+side="SERVER"
+[[dependencies.guju_capture]]
+modId="minecraft"
+mandatory=true
+versionRange="[1.21.8]"
+ordering="NONE"
+side="SERVER"

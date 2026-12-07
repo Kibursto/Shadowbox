@@ -1,0 +1,233 @@
+using Godot;
+using Guju.Core;
+using System.Text.Json.Nodes;
+namespace Guju.Viewer;
+
+public sealed record TexturedResult(ArrayMesh Mesh,int Faces,int FallbackBlocks,IReadOnlyList<string> Warnings,IReadOnlyList<ArrayMesh>? AdditionalMeshes=null);
+public static class TexturedMeshBuilder
+{
+    // Split materials across mesh instances instead of imposing a selection limit.
+    internal static void AppendSurface(List<ArrayMesh> meshes,Godot.Collections.Array arrays,Material material)
+    {
+        if(meshes.Count==0 || meshes[^1].GetSurfaceCount()>=240)meshes.Add(new ArrayMesh());
+        var mesh=meshes[^1];mesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles,arrays);
+        mesh.SurfaceSetMaterial(mesh.GetSurfaceCount()-1,material);
+    }
+    private sealed record Quad(Vector3[] Points,Vector2[] UV,Vector3 Normal,Vector3I? Cull,string Texture,bool Tint,bool Shade,bool AO,bool Overlay=false);
+    private sealed record Shape(List<Quad> Faces,bool Occludes,bool Fallback=false);
+    private sealed class Batch
+    {
+        public List<Vector3> Vertices=new(),Normals=new();public List<Vector2> UV=new();public List<Color> Colors=new();public List<int> Indices=new();
+    }
+    private static readonly Dictionary<string,Vector3I> Directions=new() { ["east"]=new(1,0,0),["west"]=new(-1,0,0),["up"]=new(0,1,0),["down"]=new(0,-1,0),["south"]=new(0,0,1),["north"]=new(0,0,-1) };
+    private static Vector3 Vector(JsonNode? node)=>node is JsonArray a?new(a[0]!.GetValue<float>(),a[1]!.GetValue<float>(),a[2]!.GetValue<float>()):Vector3.Zero;
+    private static Vector3I Round(Vector3 v)=>new((int)Mathf.Round(v.X),(int)Mathf.Round(v.Y),(int)Mathf.Round(v.Z));
+    private static Vector3 Rotate(Vector3 p,int x,int y)=>p.Rotated(Vector3.Right,Mathf.DegToRad(-x)).Rotated(Vector3.Up,Mathf.DegToRad(-y));
+    private static string Direction(Vector3 n)=>Directions.OrderByDescending(p=>((Vector3)p.Value).Dot(n)).First().Key;
+    private static Vector3[] Face(string direction,Vector3 a,Vector3 b)=>direction switch
+    {
+        "up"=>[new(a.X,b.Y,b.Z),new(b.X,b.Y,b.Z),new(b.X,b.Y,a.Z),new(a.X,b.Y,a.Z)],
+        "down"=>[new(a.X,a.Y,a.Z),new(b.X,a.Y,a.Z),new(b.X,a.Y,b.Z),new(a.X,a.Y,b.Z)],
+        "north"=>[new(b.X,a.Y,a.Z),new(a.X,a.Y,a.Z),new(a.X,b.Y,a.Z),new(b.X,b.Y,a.Z)],
+        "south"=>[new(a.X,a.Y,b.Z),new(b.X,a.Y,b.Z),new(b.X,b.Y,b.Z),new(a.X,b.Y,b.Z)],
+        "west"=>[new(a.X,a.Y,a.Z),new(a.X,a.Y,b.Z),new(a.X,b.Y,b.Z),new(a.X,b.Y,a.Z)],
+        _=>[new(b.X,a.Y,b.Z),new(b.X,a.Y,a.Z),new(b.X,b.Y,a.Z),new(b.X,b.Y,b.Z)]
+    };
+    private static float[] DefaultUV(string direction,Vector3 a,Vector3 b)=>direction switch
+    {
+        "up"=>[a.X,a.Z,b.X,b.Z], "down"=>[a.X,16-b.Z,b.X,16-a.Z],
+        "north"=>[16-b.X,16-b.Y,16-a.X,16-a.Y], "south"=>[a.X,16-b.Y,b.X,16-a.Y],
+        "west"=>[a.Z,16-b.Y,b.Z,16-a.Y], _=>[16-b.Z,16-b.Y,16-a.Z,16-a.Y]
+    };
+    private static Shape Bake(List<ModelInstance> instances,MinecraftAssets assets)
+    {
+        var quads=new List<Quad>();bool full=false;
+        foreach(var instance in instances)
+        {
+            var model=instance.Model;
+            if(model["elements"] is not JsonArray elements)throw new InvalidDataException("此方塊需要特殊實體繪製，未提供 elements。");
+            bool ao=model["ambientocclusion"]?.GetValue<bool>()??true;
+            int elementNumber=0;
+            foreach(var element in elements.OfType<JsonObject>())
+            {
+                var a=Vector(element["from"]);var b=Vector(element["to"]);var rotation=element["rotation"] as JsonObject;
+                var faces=element["faces"] as JsonObject??new(); bool opaqueCube=a==Vector3.Zero && b==Vector3.One*16 && rotation is null && faces.Count==6;
+                foreach(var (direction,node) in faces)
+                {
+                    if(!Directions.ContainsKey(direction)||node is not JsonObject face)continue;
+                    var texture=assets.TextureName(model,face["texture"]!.GetValue<string>());var info=assets.Texture(texture);
+                    opaqueCube&=!info.HasAlpha;
+                    var points=Face(direction,a,b);var normal=(Vector3)Directions[direction];
+                    var values=face["uv"] is JsonArray explicitUV?explicitUV.Select(v=>v!.GetValue<float>()).ToArray():DefaultUV(direction,a,b);
+                    if(values.Length!=4)throw new InvalidDataException("UV 必須有四個數值。");
+                    Vector2[] uvs=[new(values[0]/16,values[3]/16),new(values[2]/16,values[3]/16),new(values[2]/16,values[1]/16),new(values[0]/16,values[1]/16)];
+                    int turns=(face["rotation"]?.GetValue<int>()??0)/90;
+                    uvs=Enumerable.Range(0,4).Select(i=>uvs[(i+turns)%4]).ToArray();
+                    if(rotation is not null)
+                    {
+                        var origin=Vector(rotation["origin"]);var axis=rotation["axis"]!.GetValue<string>() switch {"x"=>Vector3.Right,"y"=>Vector3.Up,_=>Vector3.Back};
+                        float angle=Mathf.DegToRad(rotation["angle"]!.GetValue<float>());bool rescale=rotation["rescale"]?.GetValue<bool>()??false;
+                        for(int i=0;i<4;i++)
+                        {
+                            var local=points[i]-origin;
+                            if(rescale)local=local*axis.Abs()+(local-local*axis.Abs())/Mathf.Cos(angle);
+                            points[i]=origin+local.Rotated(axis,angle);
+                        }
+                        normal=normal.Rotated(axis,angle);
+                    }
+                    var unrotatedTangent=(points[1]-points[0]).Normalized();
+                    for(int i=0;i<4;i++)points[i]=(Rotate(points[i]-Vector3.One*8,instance.X,instance.Y)+Vector3.One*8)/16;
+                    normal=Rotate(normal,instance.X,instance.Y).Normalized();
+                    if(instance.UvLock && rotation is null && (instance.X!=0||instance.Y!=0))
+                    {
+                        // Counter the orientation change around the face normal; preserve custom UV cropping.
+                        var canonical=Face(Direction(normal),Vector3.Zero,Vector3.One);
+                        var right=(canonical[1]-canonical[0]).Normalized();var up=(canonical[3]-canonical[0]).Normalized();
+                        var tangent=Rotate(unrotatedTangent,instance.X,instance.Y);
+                        int shift=(int)Mathf.Round(Mathf.Atan2(tangent.Dot(up),tangent.Dot(right))/(Mathf.Pi/2));
+                        var old=uvs;uvs=Enumerable.Range(0,4).Select(i=>old[(i-shift+8)%4]).ToArray();
+                    }
+                    Vector3I? cull=face["cullface"] is JsonValue cf?Round(Rotate(Directions[cf.GetValue<string>()],instance.X,instance.Y)):null;
+                    bool overlay=elementNumber>0 && a==Vector3.Zero && b==Vector3.One*16 && face["tintindex"] is not null;
+                    quads.Add(new(points,uvs,normal,cull,texture,face["tintindex"] is not null,element["shade"]?.GetValue<bool>()??true,ao,overlay));
+                }
+                full|=opaqueCube;elementNumber++;
+            }
+        }
+        return new(quads,full);
+    }
+    private static Shape Cube(string texture,float height=1,bool tint=false)
+    {
+        var faces=new List<Quad>();foreach(var (direction,normal) in Directions)
+            faces.Add(new(Face(direction,Vector3.Zero,new(1,height,1)),[new(0,1),new(1,1),new(1,0),new(0,0)],normal,normal,texture,tint,true,true));
+        return new(faces,height==1);
+    }
+    /// <summary>Per-state test of whether a block's baked model is an opaque full cube that hides its neighbours' faces.</summary>
+    internal static Func<Voxel,bool> OcclusionTest(MinecraftAssets assets)
+    {
+        var baked=new Dictionary<List<ModelInstance>,bool>();
+        return voxel=>
+        {
+            if(voxel.Id is "minecraft:water" or "minecraft:lava" || SavedWorldContents.DrawnByEntityRenderer(voxel.Id))return false;
+            try
+            {
+                var instances=assets.Resolve(voxel);
+                if(!baked.TryGetValue(instances,out var full))baked[instances]=full=Bake(instances,assets).Occludes;
+                return full;
+            }
+            catch(Exception ex) when(ex is IOException or InvalidDataException or System.Text.Json.JsonException or InvalidOperationException or KeyNotFoundException)
+            { return SavedTerrain.LikelyOccludes(voxel); }
+        };
+    }
+    public static TexturedResult Build(VoxelScene scene,string resourcePath,IEnumerable<string>? overlays=null)
+    {
+        using var assets=new MinecraftAssets(resourcePath,overlays);
+        return Build(scene, assets);
+    }
+
+    /// <param name="occludes">Occlusion for cells outside <paramref name="scene"/>; defaults to the terrain's.</param>
+    /// <param name="materials">Shared material cache, so repeated rebuilds (machine replays) reuse compiled shaders.</param>
+    internal static TexturedResult Build(VoxelScene scene, MinecraftAssets assets, SavedTerrain? terrain = null,
+        Func<int,int,int,bool>? occludes = null, Dictionary<string,Material>? materials = null)
+    {
+        if(scene.Blocks.Count==0)throw new InvalidOperationException("選區沒有可顯示的方塊。");
+        var shapes=new Dictionary<List<ModelInstance>,Shape>();var missing=new Dictionary<string,Shape>();var fluids=new Dictionary<string,Shape>();
+        var occupied=new Dictionary<Vector3I,(Voxel Block,Shape Shape)>();int fallback=0;
+        foreach(var voxel in scene.Blocks)
+        {
+            Shape shape;
+            try
+            {
+                if(voxel.Id is "minecraft:water" or "minecraft:lava")
+                {
+                    var level=voxel.Properties?.GetValueOrDefault("level")??"0";string key=voxel.Id+level;
+                    if(!fluids.TryGetValue(key,out shape!))
+                    {
+                        int.TryParse(level,out int amount);float height=amount>=8?1:(8-Math.Min(amount,7))/9f;
+                        shape=Cube(voxel.Id=="minecraft:water"?"minecraft:block/water_still":"minecraft:block/lava_still",height,voxel.Id=="minecraft:water") with { Occludes=false };
+                        fluids[key]=shape;
+                    }
+                }
+                else if(missing.TryGetValue(voxel.Id,out shape!)) { fallback++; }
+                else
+                {
+                    var instances=assets.Resolve(voxel);
+                    if(!shapes.TryGetValue(instances,out shape!))shapes[instances]=shape=Bake(instances,assets);
+                }
+            }
+            catch(Exception ex) when(ex is IOException or InvalidDataException or System.Text.Json.JsonException or InvalidOperationException or KeyNotFoundException)
+            {
+                assets.Warnings.Add(voxel.Id+"："+ex.Message);shape=Cube("__missing") with {Fallback=true};missing[voxel.Id]=shape;fallback++;
+            }
+            occupied[new(voxel.X,voxel.Y,voxel.Z)]=(voxel,shape);
+        }
+        bool Solid(Vector3I p)=>occupied.TryGetValue(p,out var other)?other.Shape.Occludes:occludes?.Invoke(p.X,p.Y,p.Z)??terrain?.Occludes(p.X,p.Y,p.Z)==true;
+        var batches=new Dictionary<string,Batch>();var origin=new Vector3I(scene.Report.Selection.MinX,0,scene.Report.Selection.MinZ);int count=0;
+        foreach(var (position,pair) in occupied)
+        {
+            var (voxel,shape)=pair;bool liquid=voxel.Id is "minecraft:water" or "minecraft:lava";
+            foreach(var quad in shape.Faces)
+            {
+                if(quad.Cull is Vector3I direction)
+                {
+                    var next = position + direction;
+                    if (Solid(next)) continue;
+                    if (occupied.TryGetValue(next, out var adjacent) && adjacent.Block.Id == voxel.Id &&
+                        (liquid || voxel.Id.Contains("glass"))) continue;
+                }
+                count++;
+                string materialKey=quad.Texture+(voxel.Id=="minecraft:water"?"|water":voxel.Id.Contains("glass")||voxel.Id=="minecraft:ice"?"|blend":"");
+                if(!batches.TryGetValue(materialKey,out var batch))batches[materialKey]=batch=new();
+                int start=batch.Vertices.Count;
+                var tint=quad.Tint?assets.Tint(voxel,quad.Texture):Colors.White;
+                float shade=quad.Shade?0.6f+0.4f*Mathf.Max(quad.Normal.Y,0)-0.1f*Mathf.Max(-quad.Normal.Y,0)+0.2f*Mathf.Abs(quad.Normal.Z):1;
+                if(voxel.Id is "minecraft:lava" or "minecraft:nether_portal" or "minecraft:glow_lichen")shade=1;
+                bool insideFluid=liquid&&occupied.TryGetValue(position+Vector3I.Up,out var above)&&above.Block.Id==voxel.Id;
+                for(int i=0;i<4;i++)
+                {
+                    var point=quad.Points[i];if(insideFluid && point.Y>0)point.Y=1;
+                    var normal=quad.Normal;float ao=1;
+                    if(quad.AO && quad.Cull is Vector3I n && !liquid)
+                    {
+                        Vector3I u=n.Y!=0?Vector3I.Right: n.X!=0?Vector3I.Back:Vector3I.Right;
+                        Vector3I v=n.Y!=0?Vector3I.Back:Vector3I.Up;
+                        int su=((point-Vector3.One*0.5f).Dot(u)>=0)?1:-1,sv=((point-Vector3.One*0.5f).Dot(v)>=0)?1:-1;
+                        int a=Solid(position+n+u*su)?1:0,b=Solid(position+n+v*sv)?1:0,c=Solid(position+n+u*su+v*sv)?1:0;
+                        ao=1-(a==1&&b==1?3:a+b+c)*0.16f;
+                    }
+                    // Small face offset prevents grass overlay z-fighting.
+                    batch.Vertices.Add((Vector3)(position-origin)+point+(quad.Overlay?normal*0.0008f:Vector3.Zero));
+                    batch.Normals.Add(normal);batch.UV.Add(quad.UV[i]);
+                    var color=tint*(shade*ao);color.A=1;batch.Colors.Add(color);
+                }
+                batch.Indices.AddRange([start,start+1,start+2,start,start+2,start+3]);
+            }
+        }
+        var meshes=new List<ArrayMesh>();
+        foreach(var (key,batch) in batches)
+        {
+            var textureId=key.Split('|')[0];TextureInfo texture;
+            if(textureId=="__missing")
+            {
+                var image=Image.CreateEmpty(2,2,false,Image.Format.Rgba8);image.Fill(Colors.Magenta);image.SetPixel(0,0,Colors.Black);image.SetPixel(1,1,Colors.Black);
+                texture=new(ImageTexture.CreateFromImage(image),false,1,1,image);
+            }
+            else texture=assets.Texture(textureId);
+            var arrays=new Godot.Collections.Array();arrays.Resize((int)Mesh.ArrayType.Max);
+            arrays[(int)Mesh.ArrayType.Vertex]=batch.Vertices.ToArray();arrays[(int)Mesh.ArrayType.Normal]=batch.Normals.ToArray();arrays[(int)Mesh.ArrayType.TexUV]=batch.UV.ToArray();arrays[(int)Mesh.ArrayType.Color]=batch.Colors.ToArray();arrays[(int)Mesh.ArrayType.Index]=batch.Indices.ToArray();
+            bool blend=key.Contains('|')||texture.HasTranslucency;
+            Material? material=null;
+            if(materials is null || !materials.TryGetValue(key,out material))
+            {
+                var shader=new Shader { Code="shader_type spatial; render_mode unshaded, cull_disabled;\nuniform sampler2D tex : source_color, "+(texture.Frames==1?"filter_nearest_mipmap":"filter_nearest")+", repeat_disable; uniform float frames=1.0; uniform float frame_time=1.0; uniform float opacity=1.0;\nvoid fragment(){ float frame=mod(floor(TIME/frame_time),frames); vec2 uv=vec2(UV.x,(clamp(UV.y,0.00001,0.99999)+frame)/frames); vec4 t=texture(tex,uv); if(t.a<0.1)discard; ALBEDO=t.rgb*COLOR.rgb;"+(blend?" ALPHA=t.a*opacity;":"")+" }" };
+                var created=new ShaderMaterial { Shader=shader };created.SetShaderParameter("tex",texture.Texture);created.SetShaderParameter("frames",texture.Frames);created.SetShaderParameter("frame_time",texture.FrameTime);created.SetShaderParameter("opacity",key.EndsWith("|water")?0.72f:1f);
+                material=created;
+                if(materials is not null)materials[key]=created;
+            }
+            AppendSurface(meshes,arrays,material!);
+        }
+        if(fluids.Count>0)assets.Warnings.Add("流體支援高度、透明與材質動畫；流向和相鄰液面斜坡仍為簡化模型。");
+        if(meshes.Count==0)meshes.Add(new ArrayMesh());
+        return new(meshes[0],count,fallback,assets.Warnings.Order().ToArray(),meshes.Skip(1).ToArray());
+    }
+}

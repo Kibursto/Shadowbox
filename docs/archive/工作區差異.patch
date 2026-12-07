@@ -1,0 +1,1312 @@
+diff --git a/README.md b/README.md
+index bf65956..b9b29f0 100644
+--- a/README.md
++++ b/README.md
+@@ -76,10 +76,12 @@ Windows x64 套件輸出至 `dist/`。解壓整個 ZIP 後執行 `Guju.exe`，
+ 
+ 新增 Forge 1.21.8 擷取模組，使用渲染時鐘取樣並保留實際時間戳。桌面顯示目標／實際取樣率，且只繪製當前記錄幀。此環境目前實測約 14.72 幀／秒，尚未驗證穩定 60 FPS。見 [操作說明](docs/vanilla-1.21.8-capture.md) 與 [驗證記錄](docs/vanilla-1.21.8-validation.md)。
+ 
+-### 生活推算原型
++### 選區原況與即時觀測
+ 
+-在主畫面選擇 Minecraft 世界存檔、輸入四角與高度後，按「生活推算」。桌面會唯讀載入選區中央最多 32 × 32 格，讓機器人與最多八頭存檔中的牛即時巡遊。可以暫停、把鏡頭移到機器人旁，或觸發牛的受驚行為。尋路使用同一高度的簡化方塊碰撞，避開水面及未知區段。
++在主畫面選擇世界存檔，設定四角與高度，按「選區原況」。預覽會顯示整個選區中可讀取的實體、方塊實體和液體，沿用原存檔的數量與位置。地形、實體和箱子使用簡化模型。水及岩漿的箭頭在唯讀預覽中按存檔液位估算。
+ 
+-要沿用現有擷取，先選擇對應的世界存檔，再開啟靜態 `.guju`，移動視角至想觀察的區域並按「啟動生活推算」。擷取檔提供背景，地形碰撞和牛的位置來自存檔。若擷取已包含生物，原有姿勢仍可見，推算出的生物會另外顯示。動畫擷取仍可用原本的播放功能。
++按「開始本機推算」，可在桌面直接推算原有村民、常見生物與水／岩漿，支援暫停和跟拍。原存檔全程唯讀。
+ 
+-目前只即時推算巡遊和受驚，使用簡化模型及當次視窗的狀態。大擷取檔的背景仍由現有 GLB 匯入器一次載入。
++也可接上 [Minecraft 即時觀測](docs/world-observation.md)，由 Minecraft 1.21.8 Forge 專用伺服器執行世界副本，桌面定時更新選區中的實體、方塊實體和實際液體流向。原世界存檔維持唯讀。原有 `.guju` 可繼續用「開啟遊戲擷取檔」查看附材質的場景。
++
++即時預覽在兩個 Forge 取樣位置之間平滑移動，可跟拍村民並查看最新取樣的活動數。地形底圖以原存檔為準，紅石和機械造成的一般方塊變化，以及其他生物骨架與箱蓋等遊戲端動畫仍待接入。
+diff --git a/capture/forge-1.20.1/gradlew b/capture/forge-1.20.1/gradlew
+old mode 100644
+new mode 100755
+diff --git a/capture/forge-1.20.1/gradlew.bat b/capture/forge-1.20.1/gradlew.bat
+index 93e3f59..6689b85 100644
+--- a/capture/forge-1.20.1/gradlew.bat
++++ b/capture/forge-1.20.1/gradlew.bat
+@@ -1,92 +1,92 @@
+-@rem
+-@rem Copyright 2015 the original author or authors.
+-@rem
+-@rem Licensed under the Apache License, Version 2.0 (the "License");
+-@rem you may not use this file except in compliance with the License.
+-@rem You may obtain a copy of the License at
+-@rem
+-@rem      https://www.apache.org/licenses/LICENSE-2.0
+-@rem
+-@rem Unless required by applicable law or agreed to in writing, software
+-@rem distributed under the License is distributed on an "AS IS" BASIS,
+-@rem WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+-@rem See the License for the specific language governing permissions and
+-@rem limitations under the License.
+-@rem
+-
+-@if "%DEBUG%"=="" @echo off
+-@rem ##########################################################################
+-@rem
+-@rem  Gradle startup script for Windows
+-@rem
+-@rem ##########################################################################
+-
+-@rem Set local scope for the variables with windows NT shell
+-if "%OS%"=="Windows_NT" setlocal
+-
+-set DIRNAME=%~dp0
+-if "%DIRNAME%"=="" set DIRNAME=.
+-@rem This is normally unused
+-set APP_BASE_NAME=%~n0
+-set APP_HOME=%DIRNAME%
+-
+-@rem Resolve any "." and ".." in APP_HOME to make it shorter.
+-for %%i in ("%APP_HOME%") do set APP_HOME=%%~fi
+-
+-@rem Add default JVM options here. You can also use JAVA_OPTS and GRADLE_OPTS to pass JVM options to this script.
+-set DEFAULT_JVM_OPTS="-Xmx64m" "-Xms64m"
+-
+-@rem Find java.exe
+-if defined JAVA_HOME goto findJavaFromJavaHome
+-
+-set JAVA_EXE=java.exe
+-%JAVA_EXE% -version >NUL 2>&1
+-if %ERRORLEVEL% equ 0 goto execute
+-
+-echo.
+-echo ERROR: JAVA_HOME is not set and no 'java' command could be found in your PATH.
+-echo.
+-echo Please set the JAVA_HOME variable in your environment to match the
+-echo location of your Java installation.
+-
+-goto fail
+-
+-:findJavaFromJavaHome
+-set JAVA_HOME=%JAVA_HOME:"=%
+-set JAVA_EXE=%JAVA_HOME%/bin/java.exe
+-
+-if exist "%JAVA_EXE%" goto execute
+-
+-echo.
+-echo ERROR: JAVA_HOME is set to an invalid directory: %JAVA_HOME%
+-echo.
+-echo Please set the JAVA_HOME variable in your environment to match the
+-echo location of your Java installation.
+-
+-goto fail
+-
+-:execute
+-@rem Setup the command line
+-
+-set CLASSPATH=%APP_HOME%\gradle\wrapper\gradle-wrapper.jar
+-
+-
+-@rem Execute Gradle
+-"%JAVA_EXE%" %DEFAULT_JVM_OPTS% %JAVA_OPTS% %GRADLE_OPTS% "-Dorg.gradle.appname=%APP_BASE_NAME%" -classpath "%CLASSPATH%" org.gradle.wrapper.GradleWrapperMain %*
+-
+-:end
+-@rem End local scope for the variables with windows NT shell
+-if %ERRORLEVEL% equ 0 goto mainEnd
+-
+-:fail
+-rem Set variable GRADLE_EXIT_CONSOLE if you need the _script_ return code instead of
+-rem the _cmd.exe /c_ return code!
+-set EXIT_CODE=%ERRORLEVEL%
+-if %EXIT_CODE% equ 0 set EXIT_CODE=1
+-if not ""=="%GRADLE_EXIT_CONSOLE%" exit %EXIT_CODE%
+-exit /b %EXIT_CODE%
+-
+-:mainEnd
+-if "%OS%"=="Windows_NT" endlocal
+-
+-:omega
++@rem
++@rem Copyright 2015 the original author or authors.
++@rem
++@rem Licensed under the Apache License, Version 2.0 (the "License");
++@rem you may not use this file except in compliance with the License.
++@rem You may obtain a copy of the License at
++@rem
++@rem      https://www.apache.org/licenses/LICENSE-2.0
++@rem
++@rem Unless required by applicable law or agreed to in writing, software
++@rem distributed under the License is distributed on an "AS IS" BASIS,
++@rem WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++@rem See the License for the specific language governing permissions and
++@rem limitations under the License.
++@rem
++
++@if "%DEBUG%"=="" @echo off
++@rem ##########################################################################
++@rem
++@rem  Gradle startup script for Windows
++@rem
++@rem ##########################################################################
++
++@rem Set local scope for the variables with windows NT shell
++if "%OS%"=="Windows_NT" setlocal
++
++set DIRNAME=%~dp0
++if "%DIRNAME%"=="" set DIRNAME=.
++@rem This is normally unused
++set APP_BASE_NAME=%~n0
++set APP_HOME=%DIRNAME%
++
++@rem Resolve any "." and ".." in APP_HOME to make it shorter.
++for %%i in ("%APP_HOME%") do set APP_HOME=%%~fi
++
++@rem Add default JVM options here. You can also use JAVA_OPTS and GRADLE_OPTS to pass JVM options to this script.
++set DEFAULT_JVM_OPTS="-Xmx64m" "-Xms64m"
++
++@rem Find java.exe
++if defined JAVA_HOME goto findJavaFromJavaHome
++
++set JAVA_EXE=java.exe
++%JAVA_EXE% -version >NUL 2>&1
++if %ERRORLEVEL% equ 0 goto execute
++
++echo.
++echo ERROR: JAVA_HOME is not set and no 'java' command could be found in your PATH.
++echo.
++echo Please set the JAVA_HOME variable in your environment to match the
++echo location of your Java installation.
++
++goto fail
++
++:findJavaFromJavaHome
++set JAVA_HOME=%JAVA_HOME:"=%
++set JAVA_EXE=%JAVA_HOME%/bin/java.exe
++
++if exist "%JAVA_EXE%" goto execute
++
++echo.
++echo ERROR: JAVA_HOME is set to an invalid directory: %JAVA_HOME%
++echo.
++echo Please set the JAVA_HOME variable in your environment to match the
++echo location of your Java installation.
++
++goto fail
++
++:execute
++@rem Setup the command line
++
++set CLASSPATH=%APP_HOME%\gradle\wrapper\gradle-wrapper.jar
++
++
++@rem Execute Gradle
++"%JAVA_EXE%" %DEFAULT_JVM_OPTS% %JAVA_OPTS% %GRADLE_OPTS% "-Dorg.gradle.appname=%APP_BASE_NAME%" -classpath "%CLASSPATH%" org.gradle.wrapper.GradleWrapperMain %*
++
++:end
++@rem End local scope for the variables with windows NT shell
++if %ERRORLEVEL% equ 0 goto mainEnd
++
++:fail
++rem Set variable GRADLE_EXIT_CONSOLE if you need the _script_ return code instead of
++rem the _cmd.exe /c_ return code!
++set EXIT_CODE=%ERRORLEVEL%
++if %EXIT_CODE% equ 0 set EXIT_CODE=1
++if not ""=="%GRADLE_EXIT_CONSOLE%" exit %EXIT_CODE%
++exit /b %EXIT_CODE%
++
++:mainEnd
++if "%OS%"=="Windows_NT" endlocal
++
++:omega
+diff --git a/capture/forge-1.21.8/build.gradle b/capture/forge-1.21.8/build.gradle
+index fcda136..eb3213f 100644
+--- a/capture/forge-1.21.8/build.gradle
++++ b/capture/forge-1.21.8/build.gradle
+@@ -84,6 +84,16 @@ sourceSets.main.output.resourcesDir = layout.buildDirectory.dir('classes/java/ma
+ tasks.named('processResources') { mustRunAfter tasks.named('compileJava') }
+ tasks.named('jar') { duplicatesStrategy = DuplicatesStrategy.EXCLUDE }
+ 
++tasks.register('observerJar', Jar) {
++    archiveBaseName = 'guju-observer-1.21.8'
++    archiveVersion = ''
++    from(sourceSets.main.output) {
++        include 'dev/guju/capture/GujuCapture.class', 'dev/guju/capture/ServerObservation*.class'
++    }
++    from('src/observation/resources')
++    from('src/main/resources') { include 'pack.mcmeta' }
++}
++
+ sourceSets {
+     pngCheck {
+         compileClasspath += sourceSets.main.output
+diff --git a/capture/forge-1.21.8/gradlew b/capture/forge-1.21.8/gradlew
+old mode 100644
+new mode 100755
+diff --git a/capture/forge-1.21.8/gradlew.bat b/capture/forge-1.21.8/gradlew.bat
+index 9d21a21..9b42019 100644
+--- a/capture/forge-1.21.8/gradlew.bat
++++ b/capture/forge-1.21.8/gradlew.bat
+@@ -1,94 +1,94 @@
+-@rem
+-@rem Copyright 2015 the original author or authors.
+-@rem
+-@rem Licensed under the Apache License, Version 2.0 (the "License");
+-@rem you may not use this file except in compliance with the License.
+-@rem You may obtain a copy of the License at
+-@rem
+-@rem      https://www.apache.org/licenses/LICENSE-2.0
+-@rem
+-@rem Unless required by applicable law or agreed to in writing, software
+-@rem distributed under the License is distributed on an "AS IS" BASIS,
+-@rem WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+-@rem See the License for the specific language governing permissions and
+-@rem limitations under the License.
+-@rem
+-@rem SPDX-License-Identifier: Apache-2.0
+-@rem
+-
+-@if "%DEBUG%"=="" @echo off
+-@rem ##########################################################################
+-@rem
+-@rem  Gradle startup script for Windows
+-@rem
+-@rem ##########################################################################
+-
+-@rem Set local scope for the variables with windows NT shell
+-if "%OS%"=="Windows_NT" setlocal
+-
+-set DIRNAME=%~dp0
+-if "%DIRNAME%"=="" set DIRNAME=.
+-@rem This is normally unused
+-set APP_BASE_NAME=%~n0
+-set APP_HOME=%DIRNAME%
+-
+-@rem Resolve any "." and ".." in APP_HOME to make it shorter.
+-for %%i in ("%APP_HOME%") do set APP_HOME=%%~fi
+-
+-@rem Add default JVM options here. You can also use JAVA_OPTS and GRADLE_OPTS to pass JVM options to this script.
+-set DEFAULT_JVM_OPTS="-Xmx64m" "-Xms64m"
+-
+-@rem Find java.exe
+-if defined JAVA_HOME goto findJavaFromJavaHome
+-
+-set JAVA_EXE=java.exe
+-%JAVA_EXE% -version >NUL 2>&1
+-if %ERRORLEVEL% equ 0 goto execute
+-
+-echo. 1>&2
+-echo ERROR: JAVA_HOME is not set and no 'java' command could be found in your PATH. 1>&2
+-echo. 1>&2
+-echo Please set the JAVA_HOME variable in your environment to match the 1>&2
+-echo location of your Java installation. 1>&2
+-
+-goto fail
+-
+-:findJavaFromJavaHome
+-set JAVA_HOME=%JAVA_HOME:"=%
+-set JAVA_EXE=%JAVA_HOME%/bin/java.exe
+-
+-if exist "%JAVA_EXE%" goto execute
+-
+-echo. 1>&2
+-echo ERROR: JAVA_HOME is set to an invalid directory: %JAVA_HOME% 1>&2
+-echo. 1>&2
+-echo Please set the JAVA_HOME variable in your environment to match the 1>&2
+-echo location of your Java installation. 1>&2
+-
+-goto fail
+-
+-:execute
+-@rem Setup the command line
+-
+-set CLASSPATH=%APP_HOME%\gradle\wrapper\gradle-wrapper.jar
+-
+-
+-@rem Execute Gradle
+-"%JAVA_EXE%" %DEFAULT_JVM_OPTS% %JAVA_OPTS% %GRADLE_OPTS% "-Dorg.gradle.appname=%APP_BASE_NAME%" -classpath "%CLASSPATH%" org.gradle.wrapper.GradleWrapperMain %*
+-
+-:end
+-@rem End local scope for the variables with windows NT shell
+-if %ERRORLEVEL% equ 0 goto mainEnd
+-
+-:fail
+-rem Set variable GRADLE_EXIT_CONSOLE if you need the _script_ return code instead of
+-rem the _cmd.exe /c_ return code!
+-set EXIT_CODE=%ERRORLEVEL%
+-if %EXIT_CODE% equ 0 set EXIT_CODE=1
+-if not ""=="%GRADLE_EXIT_CONSOLE%" exit %EXIT_CODE%
+-exit /b %EXIT_CODE%
+-
+-:mainEnd
+-if "%OS%"=="Windows_NT" endlocal
+-
+-:omega
++@rem
++@rem Copyright 2015 the original author or authors.
++@rem
++@rem Licensed under the Apache License, Version 2.0 (the "License");
++@rem you may not use this file except in compliance with the License.
++@rem You may obtain a copy of the License at
++@rem
++@rem      https://www.apache.org/licenses/LICENSE-2.0
++@rem
++@rem Unless required by applicable law or agreed to in writing, software
++@rem distributed under the License is distributed on an "AS IS" BASIS,
++@rem WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++@rem See the License for the specific language governing permissions and
++@rem limitations under the License.
++@rem
++@rem SPDX-License-Identifier: Apache-2.0
++@rem
++
++@if "%DEBUG%"=="" @echo off
++@rem ##########################################################################
++@rem
++@rem  Gradle startup script for Windows
++@rem
++@rem ##########################################################################
++
++@rem Set local scope for the variables with windows NT shell
++if "%OS%"=="Windows_NT" setlocal
++
++set DIRNAME=%~dp0
++if "%DIRNAME%"=="" set DIRNAME=.
++@rem This is normally unused
++set APP_BASE_NAME=%~n0
++set APP_HOME=%DIRNAME%
++
++@rem Resolve any "." and ".." in APP_HOME to make it shorter.
++for %%i in ("%APP_HOME%") do set APP_HOME=%%~fi
++
++@rem Add default JVM options here. You can also use JAVA_OPTS and GRADLE_OPTS to pass JVM options to this script.
++set DEFAULT_JVM_OPTS="-Xmx64m" "-Xms64m"
++
++@rem Find java.exe
++if defined JAVA_HOME goto findJavaFromJavaHome
++
++set JAVA_EXE=java.exe
++%JAVA_EXE% -version >NUL 2>&1
++if %ERRORLEVEL% equ 0 goto execute
++
++echo. 1>&2
++echo ERROR: JAVA_HOME is not set and no 'java' command could be found in your PATH. 1>&2
++echo. 1>&2
++echo Please set the JAVA_HOME variable in your environment to match the 1>&2
++echo location of your Java installation. 1>&2
++
++goto fail
++
++:findJavaFromJavaHome
++set JAVA_HOME=%JAVA_HOME:"=%
++set JAVA_EXE=%JAVA_HOME%/bin/java.exe
++
++if exist "%JAVA_EXE%" goto execute
++
++echo. 1>&2
++echo ERROR: JAVA_HOME is set to an invalid directory: %JAVA_HOME% 1>&2
++echo. 1>&2
++echo Please set the JAVA_HOME variable in your environment to match the 1>&2
++echo location of your Java installation. 1>&2
++
++goto fail
++
++:execute
++@rem Setup the command line
++
++set CLASSPATH=%APP_HOME%\gradle\wrapper\gradle-wrapper.jar
++
++
++@rem Execute Gradle
++"%JAVA_EXE%" %DEFAULT_JVM_OPTS% %JAVA_OPTS% %GRADLE_OPTS% "-Dorg.gradle.appname=%APP_BASE_NAME%" -classpath "%CLASSPATH%" org.gradle.wrapper.GradleWrapperMain %*
++
++:end
++@rem End local scope for the variables with windows NT shell
++if %ERRORLEVEL% equ 0 goto mainEnd
++
++:fail
++rem Set variable GRADLE_EXIT_CONSOLE if you need the _script_ return code instead of
++rem the _cmd.exe /c_ return code!
++set EXIT_CODE=%ERRORLEVEL%
++if %EXIT_CODE% equ 0 set EXIT_CODE=1
++if not ""=="%GRADLE_EXIT_CONSOLE%" exit %EXIT_CODE%
++exit /b %EXIT_CODE%
++
++:mainEnd
++if "%OS%"=="Windows_NT" endlocal
++
++:omega
+diff --git a/capture/forge-1.21.8/src/main/java/dev/guju/capture/ServerObservation.java b/capture/forge-1.21.8/src/main/java/dev/guju/capture/ServerObservation.java
+index 9237a68..44b83a5 100644
+--- a/capture/forge-1.21.8/src/main/java/dev/guju/capture/ServerObservation.java
++++ b/capture/forge-1.21.8/src/main/java/dev/guju/capture/ServerObservation.java
+@@ -172,7 +172,7 @@ public final class ServerObservation {
+                     if (!within(p)) continue;
+                     out.beginObject();
+                     out.name("id").value(BuiltInRegistries.BLOCK_ENTITY_TYPE.getKey(entry.getValue().getType()).toString());
+-                    position(out, p.getX(), p.getY(), p.getZ());
++                    blockPosition(out, p);
+                     out.name("state").value(chunk.getBlockState(p).toString());
+                     out.endObject();
+                 }
+@@ -204,7 +204,7 @@ public final class ServerObservation {
+                     pos.set(x0 + x, y0 + y, z0 + z);
+                     out.beginObject();
+                     out.name("id").value(BuiltInRegistries.FLUID.getKey(fluid.getType()).toString());
+-                    position(out, pos.getX(), pos.getY(), pos.getZ());
++                    blockPosition(out, pos);
+                     out.name("height").value(fluid.getHeight(level, pos));
+                     out.name("amount").value(fluid.getAmount());
+                     out.name("source").value(fluid.isSource());
+@@ -231,4 +231,10 @@ public final class ServerObservation {
+         out.name("y").value(y);
+         out.name("z").value(z);
+     }
++
++    private static void blockPosition(JsonWriter out, BlockPos pos) throws IOException {
++        out.name("x").value(pos.getX());
++        out.name("y").value(pos.getY());
++        out.name("z").value(pos.getZ());
++    }
+ }
+diff --git a/src/Guju.Core/AreaInventory.cs b/src/Guju.Core/AreaInventory.cs
+index 206d992..8a335e3 100644
+--- a/src/Guju.Core/AreaInventory.cs
++++ b/src/Guju.Core/AreaInventory.cs
+@@ -12,7 +12,7 @@ public static class AreaInventory
+     public static AreaReport Scan(string worldPath, AreaSelection selection) => Scan(worldPath, selection, null);
+ 
+     internal static AreaReport Scan(string worldPath, AreaSelection selection, List<Voxel>? voxels, List<SceneEntity>? blockEntities = null,
+-        Action<IReadOnlyList<Voxel>>? visitChunk = null)
++        Action<int, int, IReadOnlyList<int>, IReadOnlyList<Voxel>>? visitChunk = null)
+     {
+         selection.Validate();
+         var world=Path.GetFullPath(worldPath);
+@@ -39,11 +39,12 @@ public static class AreaInventory
+                 if(nbt is null) { missing++; continue; }
+                 var localBlocks=new Dictionary<string,long>(); var localEntities=new Dictionary<string,long>();
+                 var localVoxels = voxels is null && visitChunk is null ? null : new List<Voxel>();
+-                Count(nbt,pos.Item1,pos.Item2,points,selection,localBlocks,localEntities,localVoxels);
++                var sections = visitChunk is null ? null : new List<int>();
++                Count(nbt,pos.Item1,pos.Item2,points,selection,localBlocks,localEntities,localVoxels,sections);
+                 if(localVoxels is not null)
+                 {
+                     voxels?.AddRange(localVoxels);
+-                    visitChunk?.Invoke(localVoxels);
++                    if(sections is not null) visitChunk!(pos.Item1, pos.Item2, sections, localVoxels);
+                 }
+                 if(blockEntities is not null && nbt["block_entities"] is NbtList blockList)
+                     foreach(var item in blockList.OfType<NbtCompound>())
+@@ -99,7 +100,7 @@ public static class AreaInventory
+         var nbt=new NbtFile(new NbtOptions { Flavor=NbtFlavor.Java,MaxAllocation=64*1024*1024,ValidateOnRead=true });
+         nbt.LoadFromStream(data,mode); return nbt.RootTag;
+     }
+-    private static void Count(NbtCompound chunk,int cx,int cz,List<(int X,int Z)> points,AreaSelection selection,Dictionary<string,long> blocks,Dictionary<string,long> entities, List<Voxel>? voxels)
++    private static void Count(NbtCompound chunk,int cx,int cz,List<(int X,int Z)> points,AreaSelection selection,Dictionary<string,long> blocks,Dictionary<string,long> entities, List<Voxel>? voxels, List<int>? knownSections)
+     {
+         if(chunk["DataVersion"] is not NbtInt version || version.Value<2860) throw new NotSupportedException("僅支援 1.18+ 區塊。");
+         if(chunk["xPos"] is not NbtInt xPos || xPos.Value!=cx || chunk["zPos"] is not NbtInt zPos || zPos.Value!=cz) throw new InvalidDataException("區塊座標不一致。");
+@@ -143,6 +144,7 @@ public static class AreaInventory
+                 Add(blocks,names[id]);
+                 if(voxels is not null && names[id] is not ("minecraft:air" or "minecraft:cave_air" or "minecraft:void_air")) voxels.Add(new(x,y,z,names[id],properties[id],Biome(x,y,z),Nibble(sky,index,15),Nibble(light,index,0)));
+             }
++            knownSections?.Add(bottom / 16);
+         }
+         if(chunk["block_entities"] is NbtList list) foreach(var item in list)
+         {
+diff --git a/src/Guju.Core/SavedWorldContents.cs b/src/Guju.Core/SavedWorldContents.cs
+index bcdaf24..d0dd57b 100644
+--- a/src/Guju.Core/SavedWorldContents.cs
++++ b/src/Guju.Core/SavedWorldContents.cs
+@@ -18,14 +18,13 @@ public sealed record SavedWorldContents(VoxelScene Scene, IReadOnlyList<SavedFlu
+         var fluids = new Dictionary<(int X, int Y, int Z), SavedFluid>();
+         var blockEntities = new List<SceneEntity>();
+         var chestBlocks = new List<Voxel>();
+-        var report = AreaInventory.Scan(path, selection, null, blockEntities, blocks =>
++        var report = AreaInventory.Scan(path, selection, null, blockEntities, (cx, cz, sections, blocks) =>
+         {
++            terrain.AddChunk(cx, cz, sections, blocks);
+             foreach (var block in blocks)
+             {
+                 if (block.Id is "minecraft:chest" or "minecraft:trapped_chest" or "minecraft:ender_chest")
+                     chestBlocks.Add(block);
+-                if (block.Id is not ("minecraft:water" or "minecraft:lava"))
+-                    terrain.Add(block);
+                 var kind = FluidKind(block);
+                 if (kind is null) continue;
+                 int level = int.TryParse(block.Properties?.GetValueOrDefault("level"), out int value)
+@@ -71,30 +70,52 @@ public sealed class SavedTerrain
+     private readonly ushort[] _cells;
+     private readonly int _width, _height, _depth, _plane, _x, _y, _z;
+     private readonly Dictionary<string, ushort> _indices = new();
+-    private readonly List<string> _palette = ["minecraft:air"];
++    private readonly AreaSelection _selection;
++    private readonly System.Collections.BitArray _columns;
++    private readonly HashSet<(int X, int Y, int Z)> _knownSections = new();
++    private readonly List<Voxel> _palette = [new(0, 0, 0, "minecraft:air")];
+ 
+     internal SavedTerrain(AreaSelection selection)
+     {
++        _selection = selection;
+         (_x, _y, _z) = (selection.MinX, selection.Height.Min, selection.MinZ);
+         (_width, _height, _depth) = (selection.MaxX - _x + 1, selection.Height.Max - _y + 1, selection.MaxZ - _z + 1);
+         long volume = (long)_width * _height * _depth;
+         if (volume > 80_000_000)
+             throw new ArgumentException("選區原況最多載入 8,000 萬個方塊位置。請縮小選區或限制高度。");
+         _plane = _width * _depth;
++        _columns = new System.Collections.BitArray(_plane);
+         _cells = new ushort[(int)volume];
+     }
+ 
+     private int Index(int x, int y, int z) => (y - _y) * _plane + (z - _z) * _width + x - _x;
+ 
+-    internal void Add(Voxel block)
++    internal void AddChunk(int cx, int cz, IReadOnlyList<int> sections, IReadOnlyList<Voxel> blocks)
+     {
+-        if (!_indices.TryGetValue(block.Id, out var id))
++        foreach (int y in sections) _knownSections.Add((cx, y, cz));
++        int startX = Math.Max(_x, cx * 16), startZ = Math.Max(_z, cz * 16);
++        for (int z = startZ; z < Math.Min(_z + _depth, cz * 16 + 16); z++)
++        for (int x = startX; x < Math.Min(_x + _width, cx * 16 + 16); x++)
++            if (_selection.Contains(x, z)) _columns[(z - _z) * _width + x - _x] = true;
++        var current = new Dictionary<(string, IReadOnlyDictionary<string, string>?, string), ushort>();
++        foreach (var block in blocks)
+         {
+-            id = checked((ushort)_palette.Count);
+-            _indices.Add(block.Id, id);
+-            _palette.Add(block.Id);
++            if (block.Id is "minecraft:water" or "minecraft:lava") continue;
++            var local = (block.Id, block.Properties, block.Biome);
++            if (!current.TryGetValue(local, out var id))
++            {
++                var key = block.Id + "|" + block.Biome + "|" + (block.Properties is { Count: > 0 } state
++                    ? string.Join(",", state.OrderBy(p => p.Key, StringComparer.Ordinal).Select(p => p.Key + "=" + p.Value)) : "");
++                if (!_indices.TryGetValue(key, out id))
++                {
++                    id = checked((ushort)_palette.Count);
++                    _indices.Add(key, id);
++                    _palette.Add(block);
++                }
++                current.Add(local, id);
++            }
++            _cells[Index(block.X, block.Y, block.Z)] = id;
+         }
+-        _cells[Index(block.X, block.Y, block.Z)] = id;
+     }
+ 
+     internal void Remove(int x, int y, int z) => _cells[Index(x, y, z)] = 0;
+@@ -103,6 +124,13 @@ public sealed class SavedTerrain
+         (uint)(x - _x) < _width && (uint)(y - _y) < _height && (uint)(z - _z) < _depth &&
+         _cells[Index(x, y, z)] != 0;
+ 
++    internal bool IsKnown(int x, int y, int z) =>
++        (uint)(x - _x) < _width && (uint)(y - _y) < _height && (uint)(z - _z) < _depth &&
++        _columns[(z - _z) * _width + x - _x] && _knownSections.Contains((x >> 4, y >> 4, z >> 4));
++
++    internal string? BlockId(int x, int y, int z) =>
++        IsSolid(x, y, z) ? _palette[_cells[Index(x, y, z)]].Id : null;
++
+     public IEnumerable<Voxel> SurfaceBlocks()
+     {
+         int i = 0;
+@@ -114,7 +142,7 @@ public sealed class SavedTerrain
+             if (id != 0 && (x == 0 || x + 1 == _width || y == 0 || y + 1 == _height || z == 0 ||
+                 z + 1 == _depth || _cells[i - 1] == 0 || _cells[i + 1] == 0 || _cells[i - _width] == 0 ||
+                 _cells[i + _width] == 0 || _cells[i - _plane] == 0 || _cells[i + _plane] == 0))
+-                yield return new Voxel(x + _x, y + _y, z + _z, _palette[id]);
++                yield return _palette[id] with { X = x + _x, Y = y + _y, Z = z + _z };
+         }
+     }
+ }
+diff --git a/viewer/Guju.Viewer.sln b/viewer/Guju.Viewer.sln
+index f0f8656..a8232b6 100644
+--- a/viewer/Guju.Viewer.sln
++++ b/viewer/Guju.Viewer.sln
+@@ -1,28 +1,28 @@
+-﻿
+-Microsoft Visual Studio Solution File, Format Version 12.00
+-# Visual Studio Version 17
+-VisualStudioVersion = 17.0.31903.59
+-MinimumVisualStudioVersion = 10.0.40219.1
+-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Guju.Viewer", "Guju.Viewer.csproj", "{E751E3E2-5A16-45A6-80B4-6F0822B2F070}"
+-EndProject
+-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Guju.Core", "..\src\Guju.Core\Guju.Core.csproj", "{8E8B2F32-E098-4B75-84D1-2D42901F33A3}"
+-EndProject
+-Global
+-	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+-		Debug|Any CPU = Debug|Any CPU
+-		Release|Any CPU = Release|Any CPU
+-	EndGlobalSection
+-	GlobalSection(SolutionProperties) = preSolution
+-		HideSolutionNode = FALSE
+-	EndGlobalSection
+-	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+-		{E751E3E2-5A16-45A6-80B4-6F0822B2F070}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+-		{E751E3E2-5A16-45A6-80B4-6F0822B2F070}.Debug|Any CPU.Build.0 = Debug|Any CPU
+-		{E751E3E2-5A16-45A6-80B4-6F0822B2F070}.Release|Any CPU.ActiveCfg = Debug|Any CPU
+-		{E751E3E2-5A16-45A6-80B4-6F0822B2F070}.Release|Any CPU.Build.0 = Debug|Any CPU
+-		{8E8B2F32-E098-4B75-84D1-2D42901F33A3}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+-		{8E8B2F32-E098-4B75-84D1-2D42901F33A3}.Debug|Any CPU.Build.0 = Debug|Any CPU
+-		{8E8B2F32-E098-4B75-84D1-2D42901F33A3}.Release|Any CPU.ActiveCfg = Release|Any CPU
+-		{8E8B2F32-E098-4B75-84D1-2D42901F33A3}.Release|Any CPU.Build.0 = Release|Any CPU
+-	EndGlobalSection
+-EndGlobal
++﻿
++Microsoft Visual Studio Solution File, Format Version 12.00
++# Visual Studio Version 17
++VisualStudioVersion = 17.0.31903.59
++MinimumVisualStudioVersion = 10.0.40219.1
++Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Guju.Viewer", "Guju.Viewer.csproj", "{E751E3E2-5A16-45A6-80B4-6F0822B2F070}"
++EndProject
++Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Guju.Core", "..\src\Guju.Core\Guju.Core.csproj", "{8E8B2F32-E098-4B75-84D1-2D42901F33A3}"
++EndProject
++Global
++	GlobalSection(SolutionConfigurationPlatforms) = preSolution
++		Debug|Any CPU = Debug|Any CPU
++		Release|Any CPU = Release|Any CPU
++	EndGlobalSection
++	GlobalSection(SolutionProperties) = preSolution
++		HideSolutionNode = FALSE
++	EndGlobalSection
++	GlobalSection(ProjectConfigurationPlatforms) = postSolution
++		{E751E3E2-5A16-45A6-80B4-6F0822B2F070}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
++		{E751E3E2-5A16-45A6-80B4-6F0822B2F070}.Debug|Any CPU.Build.0 = Debug|Any CPU
++		{E751E3E2-5A16-45A6-80B4-6F0822B2F070}.Release|Any CPU.ActiveCfg = Debug|Any CPU
++		{E751E3E2-5A16-45A6-80B4-6F0822B2F070}.Release|Any CPU.Build.0 = Debug|Any CPU
++		{8E8B2F32-E098-4B75-84D1-2D42901F33A3}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
++		{8E8B2F32-E098-4B75-84D1-2D42901F33A3}.Debug|Any CPU.Build.0 = Debug|Any CPU
++		{8E8B2F32-E098-4B75-84D1-2D42901F33A3}.Release|Any CPU.ActiveCfg = Release|Any CPU
++		{8E8B2F32-E098-4B75-84D1-2D42901F33A3}.Release|Any CPU.Build.0 = Release|Any CPU
++	EndGlobalSection
++EndGlobal
+diff --git a/viewer/scripts/Main.cs b/viewer/scripts/Main.cs
+index 5258cea..0b2d91c 100644
+--- a/viewer/scripts/Main.cs
++++ b/viewer/scripts/Main.cs
+@@ -210,7 +210,8 @@ public partial class Main : Control
+             if (!IsInstanceValid(this) || !IsInsideTree()) return;
+             window = new VoxelPreview();
+             AddChild(window);
+-            window.OpenSavedContents(contents);
++            var resources = _resource.Text.Trim().Trim('"');
++            window.OpenSavedContents(contents, System.IO.File.Exists(resources) ? resources : null, _modFiles);
+             _status.Text = "選區原況已開啟 · 原世界唯讀。";
+         }
+         catch (Exception ex)
+diff --git a/viewer/scripts/SavedContentsPreview.cs b/viewer/scripts/SavedContentsPreview.cs
+index 16810ea..7c900fe 100644
+--- a/viewer/scripts/SavedContentsPreview.cs
++++ b/viewer/scripts/SavedContentsPreview.cs
+@@ -5,10 +5,10 @@ namespace Guju.Viewer;
+ 
+ internal static class SavedContentsPreview
+ {
+-    public static Node3D Build(SavedWorldContents contents, int originX, int originZ, bool includeFluids = true)
++    public static Node3D Build(SavedWorldContents contents, int originX, int originZ, bool includeFluids = true, bool includeEntities = true, IReadOnlyDictionary<string, TextureInfo>? fluidSkins = null)
+     {
+         var result = new Node3D { Name = "SavedContents" };
+-        var entities = contents.Scene.Entities ?? [];
++        var entities = includeEntities ? contents.Scene.Entities ?? [] : [];
+         var blockEntities = contents.Scene.BlockEntities ?? [];
+ 
+         foreach (var group in entities.GroupBy(e => e.Id))
+@@ -63,6 +63,7 @@ internal static class SavedContentsPreview
+             var vertices = new List<Vector3>();
+             var indices = new List<int>();
+             var arrows = new List<Vector3>();
++            var uv = new List<Vector2>();
+             foreach (var fluid in group)
+             {
+                 var b = fluid.Block;
+@@ -100,13 +101,15 @@ internal static class SavedContentsPreview
+                 }
+             }
+             var color = group.Key == "minecraft:water" ? new Color(.21f, .49f, .75f, .76f) : new Color("db5b24");
+-            AddGeometry(liquids, vertices, indices, Mesh.PrimitiveType.Triangles, color);
++            AddGeometry(liquids, vertices, indices, Mesh.PrimitiveType.Triangles, color, uv,
++                fluidSkins?.GetValueOrDefault(group.Key));
+             AddGeometry(liquids, arrows, [], Mesh.PrimitiveType.Lines, new Color("e7f6fa"));
+ 
+             void AddQuad(Vector3 a, Vector3 b, Vector3 c, Vector3 d)
+             {
+                 int start = vertices.Count;
+                 vertices.AddRange([a, b, c, d]);
++                uv.AddRange([new(0, 0), new(1, 0), new(1, 1), new(0, 1)]);
+                 indices.AddRange([start, start + 1, start + 2, start, start + 2, start + 3]);
+             }
+ 
+@@ -144,16 +147,42 @@ internal static class SavedContentsPreview
+ 
+     public static bool IsChest(string id) => id is "minecraft:chest" or "minecraft:trapped_chest" or "minecraft:ender_chest";
+ 
+-    private static void AddGeometry(Node3D parent, List<Vector3> vertices, List<int> indices, Mesh.PrimitiveType type, Color color)
++    private static void AddGeometry(Node3D parent, List<Vector3> vertices, List<int> indices, Mesh.PrimitiveType type, Color color, List<Vector2>? uv = null, TextureInfo? skin = null)
+     {
+         if (vertices.Count == 0) return;
+         var arrays = new Godot.Collections.Array();
+         arrays.Resize((int)Mesh.ArrayType.Max);
+         arrays[(int)Mesh.ArrayType.Vertex] = vertices.ToArray();
+         if (indices.Count > 0) arrays[(int)Mesh.ArrayType.Index] = indices.ToArray();
++        if (uv is not null) arrays[(int)Mesh.ArrayType.TexUV] = uv.ToArray();
+         var mesh = new ArrayMesh();
+         mesh.AddSurfaceFromArrays(type, arrays);
+-        parent.AddChild(new MeshInstance3D { Mesh = mesh, MaterialOverride = Material(color) });
++        parent.AddChild(new MeshInstance3D { Mesh = mesh,
++            MaterialOverride = skin is null ? Material(color) : FluidMaterial(skin, color) });
++    }
++
++    private static ShaderMaterial FluidMaterial(TextureInfo image, Color color)
++    {
++        var shader = new Shader { Code = """
++            shader_type spatial;
++            render_mode unshaded, cull_disabled;
++            uniform sampler2D tex : source_color, filter_nearest;
++            uniform float frames = 1.0;
++            uniform float frame_time = 0.05;
++            uniform vec4 tint : source_color;
++            void fragment() {
++                float frame = mod(floor(TIME / frame_time), frames);
++                vec4 texel = texture(tex, vec2(UV.x, (clamp(UV.y, 0.0001, 0.9999) + frame) / frames));
++                ALBEDO = texel.rgb * tint.rgb;
++                ALPHA = texel.a * tint.a;
++            }
++            """ };
++        var material = new ShaderMaterial { Shader = shader };
++        material.SetShaderParameter("tex", image.Texture);
++        material.SetShaderParameter("frames", (float)image.Frames);
++        material.SetShaderParameter("frame_time", image.FrameTime);
++        material.SetShaderParameter("tint", color.A < 1f ? new Color(.42f, .66f, 1f, color.A) : Colors.White);
++        return material;
+     }
+ 
+     private static StandardMaterial3D Material(Color color) => new()
+diff --git a/viewer/scripts/TexturedMeshBuilder.cs b/viewer/scripts/TexturedMeshBuilder.cs
+index 4995ecc..6636656 100644
+--- a/viewer/scripts/TexturedMeshBuilder.cs
++++ b/viewer/scripts/TexturedMeshBuilder.cs
+@@ -104,8 +104,13 @@ public static class TexturedMeshBuilder
+     }
+     public static TexturedResult Build(VoxelScene scene,string resourcePath,IEnumerable<string>? overlays=null)
+     {
+-        if(scene.Blocks.Count==0)throw new InvalidOperationException("選區沒有可顯示的方塊。");
+         using var assets=new MinecraftAssets(resourcePath,overlays);
++        return Build(scene, assets);
++    }
++
++    internal static TexturedResult Build(VoxelScene scene, MinecraftAssets assets, SavedTerrain? terrain = null)
++    {
++        if(scene.Blocks.Count==0)throw new InvalidOperationException("選區沒有可顯示的方塊。");
+         var shapes=new Dictionary<List<ModelInstance>,Shape>();var missing=new Dictionary<string,Shape>();var fluids=new Dictionary<string,Shape>();
+         var occupied=new Dictionary<Vector3I,(Voxel Block,Shape Shape)>();int fallback=0;
+         foreach(var voxel in scene.Blocks)
+@@ -136,17 +141,19 @@ public static class TexturedMeshBuilder
+             }
+             occupied[new(voxel.X,voxel.Y,voxel.Z)]=(voxel,shape);
+         }
+-        bool Solid(Vector3I p)=>occupied.TryGetValue(p,out var other)&&other.Shape.Occludes;
+-        var batches=new Dictionary<string,Batch>();var origin=new Vector3(scene.Report.Selection.MinX,0,scene.Report.Selection.MinZ);int count=0;
++        bool Solid(Vector3I p)=>occupied.TryGetValue(p,out var other)?other.Shape.Occludes:terrain?.IsSolid(p.X,p.Y,p.Z)==true;
++        var batches=new Dictionary<string,Batch>();var origin=new Vector3I(scene.Report.Selection.MinX,0,scene.Report.Selection.MinZ);int count=0;
+         foreach(var (position,pair) in occupied)
+         {
+             var (voxel,shape)=pair;bool liquid=voxel.Id is "minecraft:water" or "minecraft:lava";
+             foreach(var quad in shape.Faces)
+             {
+-                if(quad.Cull is Vector3I direction && occupied.TryGetValue(position+direction,out var adjacent))
++                if(quad.Cull is Vector3I direction)
+                 {
+-                    if(adjacent.Shape.Occludes)continue;
+-                    if(adjacent.Block.Id==voxel.Id && (liquid || voxel.Id.Contains("glass")))continue;
++                    var next = position + direction;
++                    if (Solid(next)) continue;
++                    if (occupied.TryGetValue(next, out var adjacent) && adjacent.Block.Id == voxel.Id &&
++                        (liquid || voxel.Id.Contains("glass"))) continue;
+                 }
+                 count++;
+                 string materialKey=quad.Texture+(voxel.Id=="minecraft:water"?"|water":voxel.Id.Contains("glass")||voxel.Id=="minecraft:ice"?"|blend":"");
+@@ -169,7 +176,7 @@ public static class TexturedMeshBuilder
+                         ao=1-(a==1&&b==1?3:a+b+c)*0.16f;
+                     }
+                     // Small face offset prevents grass overlay z-fighting.
+-                    batch.Vertices.Add((Vector3)position-origin+point+(quad.Overlay?normal*0.0008f:Vector3.Zero));
++                    batch.Vertices.Add((Vector3)(position-origin)+point+(quad.Overlay?normal*0.0008f:Vector3.Zero));
+                     batch.Normals.Add(normal);batch.UV.Add(quad.UV[i]);
+                     var color=tint*(shade*ao);color.A=1;batch.Colors.Add(color);
+                 }
+diff --git a/viewer/scripts/VoxelPreview.cs b/viewer/scripts/VoxelPreview.cs
+index 11b1b71..3d2bee3 100644
+--- a/viewer/scripts/VoxelPreview.cs
++++ b/viewer/scripts/VoxelPreview.cs
+@@ -9,6 +9,9 @@ public partial class VoxelPreview : Window
+     private float _yaw = 0.7f, _pitch = 0.65f, _distance, _surfaceDistance, _wholeDistance;
+     private MeshInstance3D _model = null!;
+     private VBoxContainer _previewToolbar = null!;
++    private Label _previewNotes = null!;
++    private ObservedActors? _liveActors;
++    private string? _followedVillager;
+     public int FaceCount { get; private set; }
+     public ArrayMesh PreviewMesh => (ArrayMesh)_model.Mesh;
+     public static readonly AreaSelection DemoSelection = new("overworld", [new(0,30),new(30,30),new(30,0),new(0,0)],true,0,0);
+@@ -31,25 +34,69 @@ public partial class VoxelPreview : Window
+         OpenMesh(result.Mesh,$"{scene.Report.Selection.Dimension} 選區 {scene.Report.Selection.MinX}～{scene.Report.Selection.MaxX} / {scene.Report.Selection.MinZ}～{scene.Report.Selection.MaxZ}",notes,result.AdditionalMeshes);
+         return result;
+     }
+-    public void OpenSavedContents(SavedWorldContents contents)
++    public void OpenSavedContents(SavedWorldContents contents, string? resources = null, IEnumerable<string>? overlays = null)
+     {
+         var scene = contents.Scene;
+         var selection = scene.Report.Selection;
+-        var mesh = BuildMesh(contents.Terrain.SurfaceBlocks(), out var faces,
+-            (selection.MinX, selection.MinZ), contents.Terrain.IsSolid);
+-        FaceCount = faces;
+-        string notes = $"存檔原況 · 簡化模型 · 流向由存檔液位估算 · 未知區塊 {scene.Report.MissingChunks + scene.Report.FailedChunks:N0}";
++        var (x, z) = (selection.MinX, selection.MinZ);
++        ArrayMesh mesh;
++        IReadOnlyList<ArrayMesh>? extra = null;
++        Texture2D? villagerSkin = null;
++        var fluidSkins = new Dictionary<string, TextureInfo>();
++        string appearance;
++        if (resources is not null)
++        {
++            using var assets = new MinecraftAssets(resources, overlays);
++            var blocks = contents.Terrain.SurfaceBlocks().ToList();
++            if (blocks.Count > 0)
++            {
++                var textured = TexturedMeshBuilder.Build(scene with { Blocks = blocks }, assets, contents.Terrain);
++                mesh = textured.Mesh;
++                extra = textured.AdditionalMeshes;
++                FaceCount = textured.Faces;
++            }
++            else mesh = new ArrayMesh();
++            villagerSkin = TryTexture(assets, "minecraft:entity/villager/villager")?.Texture;
++            foreach (string kind in new[] { "water", "lava" })
++                if (TryTexture(assets, $"minecraft:block/{kind}_still") is { } image) fluidSkins.Add("minecraft:" + kind, image);
++            appearance = "Minecraft 資源材質";
++        }
++        else
++        {
++            mesh = BuildMesh(contents.Terrain.SurfaceBlocks(), out var faces, (x, z), contents.Terrain.IsSolid);
++            FaceCount = faces;
++            appearance = "簡化材質 · 主畫面可選擇版本 JAR";
++        }
++
++        string notes = $"{appearance} · 未知區塊 {scene.Report.MissingChunks + scene.Report.FailedChunks:N0}";
+         if (scene.EntityWarnings is { Count: > 0 } warnings)
+-            notes += $"\n實體讀取警告 {warnings.Count:N0}";
++            notes += $" · 實體讀取警告 {warnings.Count:N0}";
+         var overlay = new Node3D();
+-        Node3D visual = SavedContentsPreview.Build(contents, selection.MinX, selection.MinZ);
++        Node3D visual = SavedContentsPreview.Build(contents, x, z, fluidSkins: fluidSkins);
+         overlay.AddChild(visual);
+-        OpenMesh(mesh, "選區原況 · 原世界唯讀", notes, contentsRoot: overlay);
++        var actors = new ObservedActors();
++        actors.Configure(x, z, villagerSkin);
++        _liveActors = actors;
++        OpenMesh(mesh, "選區原況 · 原世界唯讀", notes + " · 存檔液位估算", extra, contentsRoot: overlay);
++        overlay.AddChild(actors);
+ 
+         var labels = new Label { Text = DescribeContents(contents) };
+         _previewToolbar.AddChild(labels);
++        var actions = new HBoxContainer();
++        _previewToolbar.AddChild(actions);
++        var localButton = new Button { Text = "開始本機推算" };
++        actions.AddChild(localButton);
+         var pick = new Button { Text = "接上 Minecraft 觀測" };
+-        _previewToolbar.AddChild(pick);
++        actions.AddChild(pick);
++        var follow = new Button { Text = "跟拍村民", Disabled = true };
++        actions.AddChild(follow);
++        follow.Pressed += () =>
++        {
++            _followedVillager = actors.SelectVillager(_target, _followedVillager);
++            _distance = 4;
++            _pitch = .35f;
++            UpdateCamera();
++        };
+         var dialog = new FileDialog
+         {
+             FileMode = FileDialog.FileModeEnum.OpenFile, Access = FileDialog.AccessEnum.Filesystem,
+@@ -58,55 +105,191 @@ public partial class VoxelPreview : Window
+         };
+         AddChild(dialog);
+         pick.Pressed += () => dialog.PopupCenteredRatio(.75f);
+-        var timer = new Godot.Timer { WaitTime = .5 };
++        var timer = new Godot.Timer { WaitTime = .35 };
+         AddChild(timer);
+         string? observationPath = null;
++        (DateTime Time, long Size)? lastFile = null;
+         WorldObservation? previous = null;
++        WorldObservation? fluidFrame = null;
+         IReadOnlyList<SavedFluid>? displayedFluids = null;
++        ulong lastFrameTime = 0, fluidTime = 0;
+         bool busy = false;
++        int connection = 0;
++        LocalSimulation? local = null;
++        bool firstLocalFrame = false;
++        localButton.Pressed += async () =>
++        {
++            if (local is not null)
++            {
++                if (timer.IsStopped())
++                {
++                    timer.Start();
++                    localButton.Text = "暫停本機推算";
++                    actors.SetPaused(false);
++                    _previewNotes.Text = notes + " · 本機推算";
++                }
++                else
++                {
++                    timer.Stop();
++                    localButton.Text = "繼續本機推算";
++                    actors.SetPaused(true);
++                    _previewNotes.Text = notes + " · 本機推算已暫停";
++                }
++                return;
++            }
++
++            int selected = ++connection;
++            timer.Stop();
++            observationPath = null;
++            previous = fluidFrame = null;
++            displayedFluids = null;
++            lastFile = null;
++            _followedVillager = null;
++            actors.ResetSamples();
++            follow.Disabled = true;
++            localButton.Disabled = true;
++            labels.Text = "正在準備本機推算…";
++            try
++            {
++                var simulation = await Task.Run(() => new LocalSimulation(contents));
++                if (!IsInstanceValid(this) || IsQueuedForDeletion() || selected != connection) return;
++                local = simulation;
++                firstLocalFrame = true;
++                timer.WaitTime = .25;
++                timer.Start();
++                localButton.Text = "暫停本機推算";
++                _previewNotes.Text = notes + " · 本機推算";
++            }
++            catch (Exception ex)
++            {
++                if (IsInstanceValid(this) && !IsQueuedForDeletion() && selected == connection)
++                    labels.Text = "無法啟動本機推算：" + ex.Message;
++            }
++            finally
++            {
++                if (IsInstanceValid(this) && !IsQueuedForDeletion() && selected == connection)
++                    localButton.Disabled = false;
++            }
++        };
+         dialog.FileSelected += path =>
+         {
+             observationPath = path;
+-            previous = null;
++            connection++;
++            local = null;
++            localButton.Disabled = false;
++            localButton.Text = "開始本機推算";
++            previous = fluidFrame = null;
+             displayedFluids = null;
++            lastFile = null;
++            lastFrameTime = 0;
++            _followedVillager = null;
++            actors.ResetSamples();
+             labels.Text = "正在連接 Minecraft 觀測…";
++            timer.WaitTime = .35;
+             timer.Start();
+         };
+         timer.Timeout += async () =>
+         {
+-            if (observationPath is null || busy) return;
+-            string path = observationPath;
++            if (busy) return;
++            string? path = observationPath;
++            var simulation = local;
++            if (path is null && simulation is null) return;
++            int selected = connection;
+             busy = true;
+             try
+             {
+-                var frame = await Task.Run(() => WorldObservation.Read(path, selection));
+-                if (!IsInstanceValid(this) || IsQueuedForDeletion() || observationPath != path ||
+-                    frame.GameTick == previous?.GameTick) return;
++                if (simulation is not null)
++                {
++                    var focus = _target;
++                    var sample = await Task.Run(() => simulation.Advance(x + (double)focus.X, z + (double)focus.Z));
++                    if (!IsInstanceValid(this) || IsQueuedForDeletion() || selected != connection) return;
++                    actors.Apply(sample.Tick, sample.Entities);
++                    if (firstLocalFrame || sample.ChangedFluids is not null)
++                    {
++                        var liquids = sample.ChangedFluids ?? contents.Fluids;
++                        ReplaceVisual(contents with { Fluids = liquids }, true);
++                        firstLocalFrame = false;
++                    }
++                    int villagers = sample.Entities.Count(e => e.Id == "minecraft:villager");
++                    follow.Disabled = villagers == 0;
++                    var blockEntities = scene.BlockEntities ?? [];
++                    labels.Text = $"本機 tick {sample.Tick:N0} · 附近運算 {sample.ActiveAnimals:N0} · 本次移動村民 {actors.MovingVillagers:N0}\n" +
++                        $"實體 {sample.Entities.Length:N0}（村民 {villagers:N0}） · 方塊實體 {blockEntities.Count:N0}" +
++                        $"（箱子 {blockEntities.Count(e => SavedContentsPreview.IsChest(e.Id)):N0}） · 液體格 {sample.LiquidCells:N0}";
++                    return;
++                }
++
++                var file = new FileInfo(path!);
++                if (!file.Exists) throw new FileNotFoundException("找不到即時觀測檔。");
++                var stamp = (file.LastWriteTimeUtc, file.Length);
++                if (stamp == lastFile)
++                {
++                    if (lastFrameTime != 0 && Time.GetTicksMsec() - lastFrameTime > 5000)
++                        _previewNotes.Text = notes + " · 等候伺服器下一次更新";
++                    return;
++                }
++                var baseFluids = fluidFrame;
++                var oldFluids = displayedFluids;
++                ulong updatedFluids = fluidTime;
++                ulong now = Time.GetTicksMsec();
++                var result = await Task.Run(() =>
++                {
++                    var frame = WorldObservation.Read(path!, selection);
++                    bool refreshFluids = baseFluids is null || now - updatedFluids >= 2500 && !frame.SameFluids(baseFluids);
++                    return (Frame: frame, RefreshFluids: refreshFluids,
++                        Displayed: frame.Apply(contents, refreshFluids ? null : oldFluids));
++                });
++                if (!IsInstanceValid(this) || IsQueuedForDeletion() || selected != connection) return;
++                lastFile = stamp;
++                var frame = result.Frame;
++                if (frame.GameTick == previous?.GameTick) return;
+                 if (frame.LoadedChunks == 0)
+                 {
+                     labels.Text = "Minecraft 正在載入選區區塊…";
+                     return;
+                 }
+-                bool changedFluids = previous is null || !frame.SameFluids(previous);
+-                var observed = frame.Apply(contents, changedFluids ? null : displayedFluids);
+-                var replacement = SavedContentsPreview.Build(observed, selection.MinX, selection.MinZ, changedFluids);
+-                overlay.AddChild(replacement);
+-                if (!changedFluids) visual.GetNode<Node3D>("SavedFluids").Reparent(replacement, false);
+-                visual.Hide();
+-                visual.QueueFree();
+-                visual = replacement;
++
++                var observed = result.Displayed;
++                actors.Apply(frame);
++                bool rebuild = previous is null || result.RefreshFluids || !frame.BlockEntities.SequenceEqual(previous.BlockEntities);
++                if (rebuild) ReplaceVisual(observed, result.RefreshFluids);
+                 previous = frame;
+-                displayedFluids = observed.Fluids;
+-                labels.Text = $"Minecraft tick {frame.GameTick:N0} · 區塊 {frame.LoadedChunks}/{frame.RequestedChunks}\n" +
+-                    DescribeContents(observed);
++                if (result.RefreshFluids)
++                {
++                    fluidFrame = frame;
++                    displayedFluids = observed.Fluids;
++                    fluidTime = now;
++                }
++                lastFrameTime = Time.GetTicksMsec();
++                _previewNotes.Text = notes + " · Forge 即時觀測";
++                follow.Disabled = !frame.Entities.Any(e => e.Id == "minecraft:villager");
++                labels.Text = $"Minecraft tick {frame.GameTick:N0} · 區塊 {frame.LoadedChunks}/{frame.RequestedChunks} · " +
++                    $"本次移動村民 {actors.MovingVillagers:N0}\n" + DescribeContents(observed);
+             }
+             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or System.Text.Json.JsonException)
+             {
+-                if (IsInstanceValid(this) && !IsQueuedForDeletion() && observationPath == path)
+-                    labels.Text = "等候 Minecraft 觀測：" + ex.Message;
++                if (IsInstanceValid(this) && !IsQueuedForDeletion() && selected == connection)
++                    labels.Text = (simulation is null ? "等候 Minecraft 觀測：" : "本機推算暫未更新：") + ex.Message;
+             }
+             finally { busy = false; }
+         };
++
++        void ReplaceVisual(SavedWorldContents display, bool refreshFluids)
++        {
++            var replacement = SavedContentsPreview.Build(display, x, z, refreshFluids,
++                includeEntities: false, fluidSkins: fluidSkins);
++            overlay.AddChild(replacement);
++            if (!refreshFluids) visual.GetNode<Node3D>("SavedFluids").Reparent(replacement, false);
++            visual.Hide();
++            visual.QueueFree();
++            visual = replacement;
++        }
++    }
++
++    private static TextureInfo? TryTexture(MinecraftAssets assets, string id)
++    {
++        try { return assets.Texture(id); }
++        catch (InvalidDataException) { return null; }
+     }
+ 
+     private static string DescribeContents(SavedWorldContents contents)
+@@ -204,13 +387,14 @@ public partial class VoxelPreview : Window
+         toolbar.Theme=new Theme { DefaultFont=new SystemFont { FontNames=new[]{"Microsoft JhengHei","Noto Sans CJK TC","sans-serif"} },DefaultFontSize=16 };
+         toolbar.AddChild(new Label { Text=description });
+         toolbar.AddChild(new Label { Text="右鍵拖曳：旋轉 · 中鍵拖曳：平移 · 滾輪：縮放 · WASD：平移 · Q/E：升降" });
+-        toolbar.AddChild(new Label { Text=notes,AutowrapMode=TextServer.AutowrapMode.WordSmart,SizeFlagsHorizontal=Control.SizeFlags.ExpandFill });
++        _previewNotes = new Label { Text=notes,AutowrapMode=TextServer.AutowrapMode.WordSmart,SizeFlagsHorizontal=Control.SizeFlags.ExpandFill };
++        toolbar.AddChild(_previewNotes);
+         var buttons=new HBoxContainer();toolbar.AddChild(buttons);
+         var surface=new Button { Text="地表視角" };buttons.AddChild(surface);
+-        surface.Pressed+=()=>{_target=_surfaceTarget;_distance=_surfaceDistance;_pitch=0.65f;};
++        surface.Pressed+=()=>{_followedVillager=null;_target=_surfaceTarget;_distance=_surfaceDistance;_pitch=0.65f;};
+         var whole=new Button { Text="完整選區" };buttons.AddChild(whole);
+-        whole.Pressed+=()=>{_target=_wholeTarget;_distance=_wholeDistance;_pitch=0.45f;};
+-        var top=new Button { Text="俯視" };buttons.AddChild(top);top.Pressed+=()=>{_target=_surfaceTarget;_distance=_surfaceDistance;_pitch=1.55f;};
++        whole.Pressed+=()=>{_followedVillager=null;_target=_wholeTarget;_distance=_wholeDistance;_pitch=0.45f;};
++        var top=new Button { Text="俯視" };buttons.AddChild(top);top.Pressed+=()=>{_followedVillager=null;_target=_surfaceTarget;_distance=_surfaceDistance;_pitch=1.55f;};
+         if(capturedRoot is not null)
+         {
+             var players=Descendants(capturedRoot).OfType<AnimationPlayer>().ToArray();
+@@ -231,6 +415,7 @@ public partial class VoxelPreview : Window
+         if(Input.IsPhysicalKeyPressed(Key.D))move.X+=1;
+         if(Input.IsPhysicalKeyPressed(Key.Q))move.Y-=1;
+         if(Input.IsPhysicalKeyPressed(Key.E))move.Y+=1;
++        if (move != Vector3.Zero) _followedVillager = null;
+         _target+=move.Rotated(Vector3.Up,_yaw)*(float)delta*Mathf.Max(5,_distance*0.4f);
+         UpdateCamera();
+     }
+@@ -240,7 +425,11 @@ public partial class VoxelPreview : Window
+         if(input is InputEventMouseMotion motion)
+         {
+             if((motion.ButtonMask&MouseButtonMask.Right)!=0) { _yaw-=motion.Relative.X*0.006f; _pitch=Mathf.Clamp(_pitch+motion.Relative.Y*0.006f,-1.5f,1.55f); }
+-            if((motion.ButtonMask&MouseButtonMask.Middle)!=0) _target+=(-_camera.Basis.X*motion.Relative.X+_camera.Basis.Y*motion.Relative.Y)*_distance*0.0015f;
++            if((motion.ButtonMask&MouseButtonMask.Middle)!=0)
++            {
++                _followedVillager = null;
++                _target+=(-_camera.Basis.X*motion.Relative.X+_camera.Basis.Y*motion.Relative.Y)*_distance*0.0015f;
++            }
+         }
+         if(input is InputEventMouseButton button && button.Pressed)
+         {
+@@ -251,6 +440,7 @@ public partial class VoxelPreview : Window
+     }
+     private void UpdateCamera()
+     {
++        if (_followedVillager is { } id && _liveActors?.VillagerPosition(id) is { } focus) _target = focus;
+         _camera.Position=_target+new Vector3(Mathf.Sin(_yaw)*Mathf.Cos(_pitch),Mathf.Sin(_pitch),Mathf.Cos(_yaw)*Mathf.Cos(_pitch))*_distance;
+         _camera.LookAt(_target);
+     }
+diff --git a/viewer/tests/SavedContentsSmoke.cs b/viewer/tests/SavedContentsSmoke.cs
+index 95ad7da..ed04d18 100644
+--- a/viewer/tests/SavedContentsSmoke.cs
++++ b/viewer/tests/SavedContentsSmoke.cs
+@@ -11,6 +11,7 @@ public partial class SavedContentsSmoke : Node
+         {
+             var args = OS.GetCmdlineUserArgs();
+             bool large = args.Contains("--large");
++            bool local = args.Contains("--local");
+             var selection = large
+                 ? new AreaSelection("overworld", [new(511, -688), new(800, -688), new(800, -461), new(511, -461)], true, 0, 0)
+                 : new AreaSelection("overworld", [new(0, 0), new(12, 0), new(12, 12), new(0, 12)], false, 70, 78);
+@@ -27,7 +28,10 @@ public partial class SavedContentsSmoke : Node
+             }
+             var preview = new VoxelPreview();
+             AddChild(preview);
+-            preview.OpenSavedContents(contents);
++            var resources = args.Length > 2 ? args[2] : null;
++            preview.OpenSavedContents(contents, resources);
++            if (resources is not null)
++                Check(preview.PreviewMesh.SurfaceGetMaterial(0) is ShaderMaterial, "Terrain did not use client textures");
+             await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+             var displayed = All(preview).OfType<MultiMeshInstance3D>().ToArray();
+             foreach (var group in entities.Concat(blocks).GroupBy(e => e.Id))
+@@ -37,20 +41,98 @@ public partial class SavedContentsSmoke : Node
+                     "Missing or duplicate saved objects for " + group.Key);
+             }
+             Check(preview.FaceCount > 0, "No terrain was drawn");
+-            if (args.Length > 1 && !large)
++            if (local)
++            {
++                var simulation = new LocalSimulation(contents, seed: 15);
++                var sources = contents.Fluids.Where(f => f.Level == 0).ToArray();
++                var flowProbe = new LocalSimulation(contents with { Fluids = sources }, seed: 15);
++                var before = simulation.Advance(6, 6);
++                var original = before.Entities.Single(e => e.Id == "minecraft:villager");
++                var moved = false;
++                bool fluidsChanged = false;
++                for (int i = 0; i < 96; i++)
++                {
++                    var frame = simulation.Advance(6, 6);
++                    Check(frame.Entities.Length == entities.Count, "Local simulation changed the set of saved actors");
++                    var current = frame.Entities.Single(e => e.Uuid == original.Uuid);
++                    moved |= Math.Abs(current.X - original.X) + Math.Abs(current.Z - original.Z) > .05;
++                    var liquidFrame = flowProbe.Advance(6, 6);
++                    if (liquidFrame.ChangedFluids is not { } update) continue;
++                    fluidsChanged |= update.Count > sources.Length;
++                    Check(update.All(f => selection.Contains(f.Block.X, f.Block.Z) &&
++                        f.Block.Y >= selection.Height.Min && f.Block.Y <= selection.Height.Max),
++                        "Local fluids escaped the selection");
++                    foreach (var source in sources)
++                        Check(update.Any(f => f.Block.X == source.Block.X && f.Block.Y == source.Block.Y &&
++                            f.Block.Z == source.Block.Z && f.Level == 0), "Saved liquid source disappeared");
++                }
++                Check(moved, "The original villager did not move locally");
++                Check(fluidsChanged, "The liquid source did not spread into surrounding empty cells");
++                var idle = simulation.Advance(600, 600);
++                var distant = simulation.Advance(600, 600);
++                Check(distant.ActiveAnimals == 0 && distant.Entities.SequenceEqual(idle.Entities),
++                    "Out-of-range actors still advanced");
++                var start = All(preview).OfType<Button>().Single(b => b.Text == "開始本機推算");
++                start.EmitSignal(Button.SignalName.Pressed);
++                Label? status = null;
++                for (int i = 0; i < 24 && status is null; i++)
++                {
++                    await ToSignal(GetTree().CreateTimer(.2), SceneTreeTimer.SignalName.Timeout);
++                    status = All(preview).OfType<Label>().FirstOrDefault(l => l.Text.StartsWith("本機 tick "));
++                }
++                Check(status is not null && start.Text == "暫停本機推算", "Desktop did not start local simulation");
++                start.EmitSignal(Button.SignalName.Pressed);
++                Check(start.Text == "繼續本機推算", "Local simulation could not pause");
++                GD.Print("PASS: local simulation started without Forge or a JSON file; stock animals and water changed");
++            }
++            if (args.Length > 1 && !large && !local)
+             {
+                 var expected = WorldObservation.Read(args[1], selection);
+                 var fileDialog = All(preview).OfType<FileDialog>().Single();
+-                fileDialog.EmitSignal(FileDialog.SignalName.FileSelected, args[1]);
+-                for (int i = 0; i < 16; i++)
++                var tmp = Path.GetTempFileName();
++                try
++                {
++                    System.IO.File.Copy(args[1], tmp, true);
++                    fileDialog.EmitSignal(FileDialog.SignalName.FileSelected, tmp);
++                    await WaitForTick(expected.GameTick);
++                    Check(expected.LoadedChunks > 0, "No live world state was applied");
++                    Check(expected.Fluids.Any(f => f.Flow is { Length: 3 } vector && vector.Any(v => v != 0)),
++                        "Engine did not report a moving liquid");
++                    if (args.Length > 3)
++                    {
++                        var actor = All(preview).OfType<ObservedActors>().Single();
++                        var id = expected.Entities.Single(e => e.Id == "minecraft:villager").Uuid;
++                        var original = actor.VillagerPosition(id)!.Value;
++                        var next = WorldObservation.Read(args[3], selection);
++                        System.IO.File.Copy(args[3], tmp, true);
++                        System.IO.File.SetLastWriteTimeUtc(tmp, DateTime.UtcNow.AddSeconds(1));
++                        await WaitForTick(next.GameTick);
++                        Check(actor.MovingVillagers == 1, "A moving villager was not reported");
++                        var follow = All(preview).OfType<Button>().Single(button => button.Text == "跟拍村民");
++                        Check(!follow.Disabled, "Villager camera is unavailable");
++                        follow.EmitSignal(Button.SignalName.Pressed);
++                        await ToSignal(GetTree().CreateTimer(.35), SceneTreeTimer.SignalName.Timeout);
++                        var location = actor.VillagerPosition(id)!.Value;
++                        var destination = next.Entities.Single(e => e.Uuid == id);
++                        var end = new Vector3((float)destination.X, (float)destination.Y + destination.Height * .6f, (float)destination.Z);
++                        Check(location.DistanceTo(original) > .01f && location.DistanceTo(end) > .01f,
++                            "Villager location was not interpolated");
++                        await ToSignal(GetTree().CreateTimer(2.1), SceneTreeTimer.SignalName.Timeout);
++                        Check(actor.VillagerPosition(id)!.Value.DistanceTo(end) < .01f, "Villager did not reach the observed position");
++                    }
++                }
++                finally { System.IO.File.Delete(tmp); }
++
++                async Task WaitForTick(long tick)
+                 {
+-                    await ToSignal(GetTree().CreateTimer(.25), SceneTreeTimer.SignalName.Timeout);
+-                    if (All(preview).OfType<Label>().Any(label => label.Text.StartsWith("Minecraft tick "))) break;
++                    string marker = $"Minecraft tick {tick:N0} ·";
++                    for (int i = 0; i < 24; i++)
++                    {
++                        if (All(preview).OfType<Label>().Any(label => label.Text.StartsWith(marker))) return;
++                        await ToSignal(GetTree().CreateTimer(.2), SceneTreeTimer.SignalName.Timeout);
++                    }
++                    throw new Exception("Desktop did not display observation tick " + tick);
+                 }
+-                var status = All(preview).OfType<Label>().Single(label => label.Text.StartsWith("Minecraft tick "));
+-                Check(expected.LoadedChunks > 0 && status.Text.Contains("Minecraft tick"), "No live world state was applied");
+-                Check(expected.Fluids.Any(f => f.Flow is { Length: 3 } vector && vector.Any(v => v != 0)),
+-                    "Engine did not report a moving liquid");
+             }
+ 
+             GD.Print($"PASS: original selection {contents.Scene.Report.RequestedChunks} chunks, {entities.Count} entities, " +
