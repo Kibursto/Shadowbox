@@ -115,7 +115,62 @@ Check(BlockCollision.Top("minecraft:oak_door", new Dictionary<string, string> { 
       BlockCollision.Top("minecraft:oak_door", new Dictionary<string, string> { ["open"] = "false" }) == 1, "doors");
 Check(BlockCollision.Top("minecraft:crimson_stem") == 1 && BlockCollision.Top("minecraft:melon_stem") == 0 &&
       BlockCollision.Top("minecraft:mangrove_roots") == 1 && BlockCollision.Top("minecraft:warped_roots") == 0, "stem and root names");
-Console.WriteLine("PASS: path, farmland, slab, carpet, decorations, path edges, enclosure, fences, jumps, chest fixtures, shallow water, unknown start, collision table, surface occlusion, entity-rendered blocks");
+Console.WriteLine("PASS: path, farmland, slab, carpet, decorations, path edges, enclosure, fences, jumps, chest fixtures, shallow water, unknown start, collision table, surface occlusion, entity-rendered blocks, life recording");
+
+{
+    // A recording of the same rules: one villager on open ground, one that cannot move (walled in), one dropped item.
+    World((x, y, z) => y < 64 || (y < 66 && (Math.Abs(x - 3) == 1 && Math.Abs(z - 3) <= 1 || Math.Abs(z - 3) == 1 && Math.Abs(x - 3) <= 1)) ? Stone : null,
+        [Mob("minecraft:villager", 10.5, 64, 10.5), Mob("minecraft:villager", 3.5, 64, 3.5), Mob("minecraft:item", 12.5, 64, 4.5)]);
+    var life = LifeRecording.Bake(lastWorld!, 60, seed: 7);
+    Check(life.Steps == 240 && life.ActorCount == 3 && life.MoverCount == 1, $"recording keeps a track only for the mob that moves ({life.MoverCount})");
+    var start = life.Sample(0);
+    Check(Near(start[0].X, 10.5) && Near(start[0].Z, 10.5) && Near(start[1].X, 3.5), "recording starts where the save left the mobs");
+    int period = 2 * (life.Steps - 1);
+    double longest = 0, travelled = 0;
+    bool mirrored = true, still = true;
+    var before = start;
+    for (int step = 1; step <= period * 3; step++)
+    {
+        var now = life.Sample(step);
+        double hop = Math.Sqrt(Math.Pow(now[0].X - before[0].X, 2) + Math.Pow(now[0].Y - before[0].Y, 2) + Math.Pow(now[0].Z - before[0].Z, 2));
+        longest = Math.Max(longest, hop);
+        travelled += hop;
+        var twin = life.Sample(period - step % period);
+        if (!Near(now[0].X, twin[0].X) || !Near(now[0].Z, twin[0].Z)) mirrored = false;
+        if (now[1] != start[1] || now[2] != start[2]) still = false;
+        before = now;
+    }
+    Check(travelled > 20, $"recorded villager keeps walking ({travelled:0} blocks over three loops)");
+    Check(longest < .45, $"playback never jumps, also where it turns round or starts over (longest hop {longest:0.00})");
+    Check(mirrored, "the way back retraces the way out");
+    Check(still, "mobs that never moved are the saved ones, untouched");
+    // On the way back the mob faces the way it walks.
+    bool facing = true;
+    for (int step = life.Steps + 1; step < period - 1; step++)
+    {
+        var a = life.Sample(step)[0];
+        var b = life.Sample(step + 1)[0];
+        double dx = b.X - a.X, dz = b.Z - a.Z;
+        if (dx * dx + dz * dz < .01) continue;
+        double heading = Math.Atan2(-dx, dz) * 180 / Math.PI, off = Math.Abs(((b.Yaw - heading) % 360 + 540) % 360 - 180);
+        if (off > 1) facing = false;
+    }
+    Check(facing, "walking the path backward, the mob faces where it is going");
+    var file = Path.Combine(Path.GetTempPath(), $"shadowbox-life-test-{Environment.ProcessId}.life.gz");
+    try
+    {
+        life.Write(file);
+        var read = LifeRecording.Read(file);
+        Check(read.Steps == life.Steps && read.MoverCount == 1 && Enumerable.Range(0, period).All(i => read.Sample(i).SequenceEqual(life.Sample(i))),
+            "recording reads back exactly as written");
+        File.WriteAllBytes(file, File.ReadAllBytes(file)[..40]);
+        bool rejected = false;
+        try { LifeRecording.Read(file); } catch (InvalidDataException) { rejected = true; }
+        Check(rejected, "a cut-off recording is refused");
+    }
+    finally { File.Delete(file); }
+    Check(LifeRecording.Key(lastWorld!) == LifeRecording.Key(lastWorld!) && LifeRecording.Key(lastWorld!).Length == 24, "recording key is stable");
+}
 
 static Voxel? StoneAt(int x, int y, int z) => new(x, y, z, "minecraft:stone");
 
@@ -137,7 +192,8 @@ LocalSimulation World(Func<int, int, int, Voxel?> block, SceneEntity[] entities,
     }
     var report = new AreaReport(1, "", DateTimeOffset.UnixEpoch, selection, 256, 256 * 32, blocks.Count, 1, 1, 0, 0,
         new Dictionary<string, long>(), new Dictionary<string, long>(), []);
-    return new LocalSimulation(new SavedWorldContents(new VoxelScene(report, [], entities, blockEntities), fluids ?? [], terrain), seed: 7);
+    lastWorld = new SavedWorldContents(new VoxelScene(report, [], entities, blockEntities), fluids ?? [], terrain);
+    return new LocalSimulation(lastWorld, seed: 7);
 }
 
 SceneEntity Mob(string id, double x, double y, double z) =>
@@ -152,4 +208,4 @@ static List<ObservedEntity> Run(LocalSimulation sim, int steps)
 static double Moved(List<ObservedEntity> path) => path.Max(p => Math.Abs(p.X - path[0].X) + Math.Abs(p.Z - path[0].Z));
 static bool Near(double a, double b) => Math.Abs(a - b) < 1e-3;
 static void Check(bool ok, string message) { if (!ok) throw new Exception("FAIL: " + message); }
-partial class Program { static readonly Voxel Stone = new(0, 0, 0, "minecraft:stone"); }
+partial class Program { static SavedWorldContents? lastWorld; static readonly Voxel Stone = new(0, 0, 0, "minecraft:stone"); }

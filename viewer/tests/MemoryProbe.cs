@@ -6,7 +6,7 @@ namespace Shadowbox.Viewer;
 /// Opens 選區原況 and prints where the memory is at each stage: process RSS, the .NET heap (live and committed),
 /// Godot's own allocations and the renderer's buffers and textures.
 /// Args: world, client JAR ("-" for the simplified look), selection "minX,minZ,maxX,maxZ[,minY,maxY]",
-/// idle seconds, then optional "sim" (run the local simulation while idling), "shot" (save stills) and a machine recording.
+/// idle seconds, then optional "sim" (play the mob recording while idling, making it first if there is none), "shot" (save stills) and a machine recording.
 /// </summary>
 public partial class MemoryProbe : Node
 {
@@ -67,6 +67,7 @@ public partial class MemoryProbe : Node
             GC.Collect(2, GCCollectionMode.Aggressive, true, true);
             for (int i = 0; i < 3; i++) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
             GD.Print(Report("after forced GC"));
+            if (args.Contains("sim")) GD.Print($"LIFE movers={preview.LifeMovers} movingVillagers={preview.MovingVillagers}");
             preview.Memory.Refresh();
             GD.Print("METER " + preview.Memory.Text + "\n" + preview.Memory.TooltipText);
             if (args.Contains("shot"))

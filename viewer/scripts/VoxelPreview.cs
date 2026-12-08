@@ -164,14 +164,14 @@ public partial class VoxelPreview : Window
         OpenMesh(mesh, "選區原況 · 原世界唯讀", notes + " · 存檔液位估算", extra, contentsRoot: overlay);
         overlay.AddChild(actors);
         Weather.SetSurface(width, depth, top, fall);
-        // Saved mobs are drawn with the same models the simulation animates, standing where the save left them.
+        // Saved mobs are drawn with the same models the recording animates, standing where the save left them.
         actors.Apply(0, LocalSimulation.SavedActors(savedEntities));
 
         var labels = new Label { Text = DescribeContents(contents), MouseFilter = Control.MouseFilterEnum.Pass };
         _previewToolbar.AddChild(labels);
         var actions = new HBoxContainer();
         _previewToolbar.AddChild(actions);
-        var localButton = new Button { Text = "開始本機推算" };
+        var localButton = new Button { Text = "播放生物錄製", TooltipText = "生物的走動只錄一次，之後重複播放；程式執行時不做任何推算。" };
         _localButton = localButton;
         actions.AddChild(localButton);
         var pick = new Button { Text = "接上 Minecraft 觀測" };
@@ -287,25 +287,28 @@ public partial class VoxelPreview : Window
         ulong lastFrameTime = 0, fluidTime = 0;
         bool busy = false;
         int connection = 0;
-        LocalSimulation? local = null;
-        bool firstLocalFrame = false;
+        // Mobs walk from a recording made once (and kept on disk); nothing is simulated while the view is open.
+        LifeRecording? life = null;
+        long lifeStep = 0;
+        string lifeFolder = System.IO.Path.Combine(OS.GetUserDataDir(), "life");
+        string lifePath = System.IO.Path.Combine(lifeFolder, LifeRecording.Key(contents) + ".life.gz");
         localButton.Pressed += async () =>
         {
-            if (local is not null)
+            if (life is not null)
             {
                 if (timer.IsStopped())
                 {
                     timer.Start();
-                    localButton.Text = "暫停本機推算";
+                    localButton.Text = "暫停生物錄製";
                     actors.SetPaused(false);
-                    _previewNotes.Text = notes + " · 本機推算";
+                    _previewNotes.Text = notes + " · 播放生物錄製";
                 }
                 else
                 {
                     timer.Stop();
-                    localButton.Text = "繼續本機推算";
+                    localButton.Text = "繼續生物錄製";
                     actors.SetPaused(true);
-                    _previewNotes.Text = notes + " · 本機推算已暫停";
+                    _previewNotes.Text = notes + " · 生物錄製已暫停";
                 }
                 return;
             }
@@ -320,22 +323,40 @@ public partial class VoxelPreview : Window
             actors.ResetSamples();
             follow.Disabled = true;
             localButton.Disabled = true;
-            labels.Text = "正在準備本機推算…";
+            bool stored = System.IO.File.Exists(lifePath);
+            labels.Text = stored ? "正在讀取生物錄製…" : $"第一次開啟這個選區：正在錄製 {LifeSeconds / 60} 分鐘的生物動態（只做一次，之後直接播放）…";
             try
             {
-                var simulation = await Task.Run(() => new LocalSimulation(contents));
+                var (recording, made) = await Task.Run(() =>
+                {
+                    if (stored)
+                        try { return (LifeRecording.Read(lifePath), false); }
+                        catch (Exception ex) when (ex is IOException or InvalidDataException) { }
+                    var baked = LifeRecording.Bake(contents, LifeSeconds);
+                    try
+                    {
+                        Directory.CreateDirectory(lifeFolder);
+                        baked.Write(lifePath);
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+                    return (baked, true);
+                });
                 if (!IsInstanceValid(this) || IsQueuedForDeletion() || selected != connection) return;
-                local = simulation;
-                firstLocalFrame = true;
-                timer.WaitTime = .25;
+                life = recording;
+                lifeStep = 0;
+                LifeMovers = recording.MoverCount;
+                timer.WaitTime = LifeRecording.StepSeconds;
                 timer.Start();
-                localButton.Text = "暫停本機推算";
-                _previewNotes.Text = notes + " · 本機推算";
+                localButton.Text = "暫停生物錄製";
+                localButton.TooltipText = $"錄製檔：{lifePath}\n刪除這個檔案後再按，會重新錄製。";
+                _previewNotes.Text = notes + " · 播放生物錄製";
+                // The recorder's working set (walking rules, liquid model) is garbage now.
+                if (made) Callable.From(TrimMemory).CallDeferred();
             }
             catch (Exception ex)
             {
                 if (IsInstanceValid(this) && !IsQueuedForDeletion() && selected == connection)
-                    labels.Text = "無法啟動本機推算：" + ex.Message;
+                    labels.Text = "無法準備生物錄製：" + ex.Message;
             }
             finally
             {
@@ -347,9 +368,9 @@ public partial class VoxelPreview : Window
         {
             observationPath = path;
             connection++;
-            local = null;
+            life = null;
             localButton.Disabled = false;
-            localButton.Text = "開始本機推算";
+            localButton.Text = "播放生物錄製";
             previous = fluidFrame = null;
             displayedFluids = null;
             lastFile = null;
@@ -362,38 +383,28 @@ public partial class VoxelPreview : Window
         };
         timer.Timeout += async () =>
         {
+            if (life is { } playing && observationPath is null)
+            {
+                var sample = playing.Sample(lifeStep);
+                actors.Apply(LifeRecording.Tick(lifeStep), sample);
+                lifeStep++;
+                int villagers = sample.Count(e => e.Id == "minecraft:villager");
+                follow.Disabled = villagers == 0;
+                var blockEntities = scene.BlockEntities ?? [];
+                string text = $"生物錄製 {lifeStep * LifeRecording.StepSeconds % (playing.Seconds * 2):0} / {playing.Seconds * 2:0} 秒（來回播放） · " +
+                    $"會走動的生物 {playing.MoverCount:N0} · 本次移動村民 {actors.MovingVillagers:N0}\n" +
+                    $"實體 {sample.Length:N0}（村民 {villagers:N0}） · 方塊實體 {blockEntities.Count:N0}" +
+                    $"（箱子 {blockEntities.Count(e => SavedContentsPreview.IsChest(e.Id)):N0}） · 液體格 {contents.Fluids.Count:N0}（存檔原狀）";
+                if (labels.Text != text) labels.Text = text;
+                return;
+            }
             if (busy) return;
             string? path = observationPath;
-            var simulation = local;
-            if (path is null && simulation is null) return;
+            if (path is null) return;
             int selected = connection;
             busy = true;
             try
             {
-                if (simulation is not null)
-                {
-                    var focus = _target;
-                    var sample = await Task.Run(() => simulation.Advance(x + (double)focus.X, z + (double)focus.Z));
-                    if (!IsInstanceValid(this) || IsQueuedForDeletion() || selected != connection) return;
-                    actors.Apply(sample.Tick, sample.Entities);
-                    if (firstLocalFrame || sample.ChangedFluids is not null)
-                    {
-                        var liquids = sample.ChangedFluids ?? contents.Fluids;
-                        ReplaceVisual(contents with { Fluids = liquids }, true);
-                        firstLocalFrame = false;
-                    }
-                    int villagers = sample.Entities.Count(e => e.Id == "minecraft:villager");
-                    follow.Disabled = villagers == 0;
-                    var blockEntities = scene.BlockEntities ?? [];
-                    string stuck = sample.StartBlocked + sample.Enclosed == 0 ? "" :
-                        $" · 無法起步 {sample.StartBlocked:N0} · 被圍住 {sample.Enclosed:N0}（滑鼠停留看原因）";
-                    labels.Text = $"本機 tick {sample.Tick:N0} · 附近運算 {sample.ActiveAnimals:N0} · 本次移動村民 {actors.MovingVillagers:N0}{stuck}\n" +
-                        $"實體 {sample.Entities.Length:N0}（村民 {villagers:N0}） · 方塊實體 {blockEntities.Count:N0}" +
-                        $"（箱子 {blockEntities.Count(e => SavedContentsPreview.IsChest(e.Id)):N0}） · 液體格 {sample.LiquidCells:N0}";
-                    labels.TooltipText = stuck.Length == 0 ? "" : string.Join("\n", simulation.DescribeStuck(12));
-                    return;
-                }
-
                 var file = new FileInfo(path!);
                 if (!file.Exists) throw new FileNotFoundException("找不到即時觀測檔。");
                 var stamp = (file.LastWriteTimeUtc, file.Length);
@@ -444,7 +455,7 @@ public partial class VoxelPreview : Window
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or System.Text.Json.JsonException)
             {
                 if (IsInstanceValid(this) && !IsQueuedForDeletion() && selected == connection)
-                    labels.Text = (simulation is null ? "等候 Minecraft 觀測：" : "本機推算暫未更新：") + ex.Message;
+                    labels.Text = "等候 Minecraft 觀測：" + ex.Message;
             }
             finally { busy = false; }
         };
@@ -484,7 +495,13 @@ public partial class VoxelPreview : Window
     /// <summary>The memory readout at the right of the weather row.</summary>
     public MemoryMeter Memory { get; private set; } = null!;
     private Button? _localButton;
-    /// <summary>Presses 「開始本機推算」, as the user would.</summary>
+    /// <summary>Length of the mob recording made the first time a selection is played, in seconds of game time.</summary>
+    public static int LifeSeconds { get; set; } = 300;
+    /// <summary>Mobs that walk in the recording being played; 0 until one is.</summary>
+    public int LifeMovers { get; private set; }
+    /// <summary>Villagers that moved in the latest sample shown.</summary>
+    public int MovingVillagers => _liveActors?.MovingVillagers ?? 0;
+    /// <summary>Presses 「播放生物錄製」, as the user would.</summary>
     public void StartLocalSimulation() => _localButton?.EmitSignal(BaseButton.SignalName.Pressed);
 
     private Image? _weatherRain, _weatherSnow;

@@ -79,7 +79,8 @@ public sealed class LocalSimulation
     /// <summary>Stable actor id of a saved entity (its UUID), shared by the simulation and the viewer.</summary>
     public static string ActorId(SceneEntity entity, int index) => Uuid(entity.Data) ?? $"saved-{index}";
 
-    public LocalSimulationFrame Advance(double focusX, double focusZ)
+    /// <param name="radius">Mobs further than this from the focus stand still; a recording uses the whole selection.</param>
+    public LocalSimulationFrame Advance(double focusX, double focusZ, int radius = BehaviorRadius)
     {
         _step++;
         var center = LocalCell.At(focusX, 0, focusZ);
@@ -88,8 +89,8 @@ public sealed class LocalSimulation
         for (int i = 0; i < _animals.Length; i++)
         {
             var animal = _animals[(_firstAnimal + i) % _animals.Length];
-            if (animal.Behavior == 0 || Math.Abs(animal.State.X - focusX) > BehaviorRadius ||
-                Math.Abs(animal.State.Z - focusZ) > BehaviorRadius) continue;
+            if (animal.Behavior == 0 || Math.Abs(animal.State.X - focusX) > radius ||
+                Math.Abs(animal.State.Z - focusZ) > radius) continue;
             active++;
             if (animal.Reason == Stuck.Start) blocked++;
             else if (animal.Reason == Stuck.Enclosed) enclosed++;
