@@ -195,6 +195,23 @@ public sealed class SavedTerrain
     internal string? BlockId(int x, int y, int z) =>
         IsSolid(x, y, z) ? _palette[_cells[Index(x, y, z)]].Id : null;
 
+    /// <summary>
+    /// The highest block of a column that rain would land on (plants and other walk-through blocks do not count)
+    /// and its biome; null where the column is empty or outside the selection.
+    /// </summary>
+    public (int Y, string Biome)? Surface(int x, int z)
+    {
+        if ((uint)(x - _x) >= _width || (uint)(z - _z) >= _depth) return null;
+        for (int y = _y + _height - 1; y >= _y; y--)
+        {
+            ushort id = _cells[Index(x, y, z)];
+            if (id == 0) continue;
+            var block = _palette[id];
+            if (BlockCollision.Top(block.Id, block.Properties) > 0) return (y, block.Biome);
+        }
+        return null;
+    }
+
     public IEnumerable<Voxel> SurfaceBlocks()
     {
         int i = 0;

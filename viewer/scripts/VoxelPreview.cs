@@ -34,11 +34,55 @@ public partial class VoxelPreview : Window
         OpenMesh(result.Mesh,$"{scene.Report.Selection.Dimension} 選區 {scene.Report.Selection.MinX}～{scene.Report.Selection.MaxX} / {scene.Report.Selection.MinZ}～{scene.Report.Selection.MaxZ}",notes,result.AdditionalMeshes);
         return result;
     }
-    public void OpenSavedContents(SavedWorldContents contents, string? resources = null, IEnumerable<string>? overlays = null)
+    /// <param name="machines">Machine recordings (.jsonl / .jsonl.gz) to put in the scene, each with its own switch.</param>
+    public void OpenSavedContents(SavedWorldContents contents, string? resources = null, IEnumerable<string>? overlays = null,
+        IEnumerable<string>? machines = null)
     {
-        var scene = contents.Scene;
-        var selection = scene.Report.Selection;
+        var selection = contents.Scene.Report.Selection;
         var (x, z) = (selection.MinX, selection.MinZ);
+        var machinePaths = (machines ?? []).ToList();
+        if (machinePaths.Count > 0 && resources is null)
+            throw new InvalidDataException("機器重播需要客戶端 JAR（主畫面「選擇版本 JAR」）。");
+        var recordings = machinePaths.Select(MachineRecording.Read).ToList();
+        foreach (var recording in recordings)
+            if (!recording.Switchable) throw new InvalidDataException("錄製檔沒有「開機」和「關機」標記，無法切換開關。");
+
+        // Where rain lands, taken before the machines' blocks leave the terrain.
+        int width = selection.MaxX - x + 1, depth = selection.MaxZ - z + 1;
+        var top = new int[width * depth];
+        var biomes = new string?[width * depth];
+        for (int dz = 0; dz < depth; dz++)
+        for (int dx = 0; dx < width; dx++)
+        {
+            var surface = contents.Terrain.Surface(x + dx, z + dz);
+            top[dx + dz * width] = surface?.Y ?? int.MinValue;
+            biomes[dx + dz * width] = surface?.Biome;
+        }
+        foreach (var fluid in contents.Fluids)
+        {
+            int index = fluid.Block.X - x + (fluid.Block.Z - z) * width;
+            if ((uint)(fluid.Block.X - x) < width && (uint)(fluid.Block.Z - z) < depth && top[index] < fluid.Block.Y) top[index] = fluid.Block.Y;
+        }
+        // A machine replay draws its own blocks, liquids and entities; the static scene leaves that box empty.
+        foreach (var recording in recordings)
+        {
+            var (min, max) = MachineReplay.Box(recording);
+            bool Inside(double bx, double by, double bz) =>
+                bx >= min.X && bx < max.X + 1 && by >= min.Y && by < max.Y + 1 && bz >= min.Z && bz < max.Z + 1;
+            contents.Terrain.ClearBox(min.X, min.Y, min.Z, max.X, max.Y, max.Z);
+            contents = contents with
+            {
+                Fluids = contents.Fluids.Where(f => !Inside(f.Block.X, f.Block.Y, f.Block.Z)).ToList(),
+                Scene = contents.Scene with
+                {
+                    Entities = (contents.Scene.Entities ?? []).Where(e => !Inside(e.X, e.Y, e.Z)).ToList(),
+                    BlockEntities = (contents.Scene.BlockEntities ?? []).Where(e => !Inside(e.X, e.Y, e.Z)).ToList()
+                }
+            };
+        }
+        var scene = contents.Scene;
+        var fall = new byte[width * depth];
+        Array.Fill(fall, (byte)1);
         ArrayMesh mesh;
         IReadOnlyList<ArrayMesh>? extra = null;
         var fluidSkins = new Dictionary<string, TextureInfo>();
@@ -72,6 +116,30 @@ public partial class VoxelPreview : Window
                     blockTextures[textureId] = texture.Texture;
             foreach (string kind in new[] { "water", "lava" })
                 if (TryTexture(assets, $"minecraft:block/{kind}_still") is { } image) fluidSkins.Add("minecraft:" + kind, image);
+            _weatherRain = TryTexture(assets, "minecraft:environment/rain")?.Pixels;
+            _weatherSnow = TryTexture(assets, "minecraft:environment/snow")?.Pixels;
+            foreach (var sprite in SpriteParticles.SpriteNames)
+                if (TryTexture(assets, sprite) is { } particle) _particlePixels[sprite] = particle.Pixels;
+            // What falls where in rain follows the biome, as in the game: nothing in dry biomes, snow in cold ones.
+            var falls = new Dictionary<string, byte>();
+            for (int i = 0; i < fall.Length; i++)
+            {
+                if (biomes[i] is not { } biome) continue;
+                if (!falls.TryGetValue(biome, out byte kind))
+                {
+                    kind = 1;
+                    try
+                    {
+                        var pair = biome.Split(':', 2);
+                        var json = assets.Json($"data/{(pair.Length == 2 ? pair[0] : "minecraft")}/worldgen/biome/{pair[^1]}.json");
+                        if (json["has_precipitation"]?.GetValue<bool>() == false) kind = 0;
+                        else if ((json["temperature"]?.GetValue<float>() ?? .8f) < .15f) kind = 2;
+                    }
+                    catch (Exception ex) when (ex is InvalidDataException or System.Text.Json.JsonException or InvalidOperationException or FormatException) { }
+                    falls[biome] = kind;
+                }
+                fall[i] = kind;
+            }
             appearance = "Minecraft 資源材質";
         }
         else
@@ -95,6 +163,7 @@ public partial class VoxelPreview : Window
         _liveActors = actors;
         OpenMesh(mesh, "選區原況 · 原世界唯讀", notes + " · 存檔液位估算", extra, contentsRoot: overlay);
         overlay.AddChild(actors);
+        Weather.SetSurface(width, depth, top, fall);
         // Saved mobs are drawn with the same models the simulation animates, standing where the save left them.
         actors.Apply(0, LocalSimulation.SavedActors(savedEntities));
 
@@ -103,6 +172,7 @@ public partial class VoxelPreview : Window
         var actions = new HBoxContainer();
         _previewToolbar.AddChild(actions);
         var localButton = new Button { Text = "開始本機推算" };
+        _localButton = localButton;
         actions.AddChild(localButton);
         var pick = new Button { Text = "接上 Minecraft 觀測" };
         actions.AddChild(pick);
@@ -119,6 +189,65 @@ public partial class VoxelPreview : Window
         _savedOverlay = overlay;
         _savedResources = resources;
         _savedOverlays = overlays?.ToArray();
+
+        // Machines: one row each, with a switch.
+        if (recordings.Count > 0)
+        {
+            _machineAssets = new MinecraftAssets(resources!, overlays);
+            TreeExiting += () => _machineAssets?.Dispose();
+        }
+        for (int i = 0; i < recordings.Count; i++)
+        {
+            var replay = new MachineReplay { Name = "Machine" + i };
+            overlay.AddChild(replay);
+            replay.Load(recordings[i], _machineAssets!, scene.Report, contents.Terrain);
+            foreach (var c in recordings[i].Frames[0].Changes)
+                if (c.State != MachineRecording.Air && BlockCollision.Top(MachineRecording.Name(c.State)) > 0) Weather.Cover(c.X - x, c.Z - z, c.Y);
+            var row = new HBoxContainer();
+            _previewToolbar.AddChild(row);
+            string title = System.IO.Path.GetFileName(machinePaths[i]);
+            row.AddChild(new Label { Text = "機器：" + (title.Length > 28 ? title[..28] + "…" : title), TooltipText = machinePaths[i] });
+            var power = new CheckButton { Text = "開機", TooltipText = "撥動這台機器的開關。運轉和關機過程都是真實遊戲的逐 tick 錄製。" };
+            row.AddChild(power);
+            power.Toggled += on => replay.Switch(on);
+            var look = new Button { Text = "看這台" };
+            row.AddChild(look);
+            look.Pressed += () => { _followedVillager = null; FollowBot = false; _target = replay.Centre; _distance = replay.Radius * 2.2f; _pitch = .35f; UpdateCamera(); };
+            var state = new Label();
+            row.AddChild(state);
+            _machines.Add((replay, power, state));
+        }
+        var machineButton = new Button { Text = "加入機器錄製", TooltipText = "Shadowbox MachineRecorder 錄下的機器（.jsonl 或 .jsonl.gz），加入後可以隨時開機、關機" };
+        actions.AddChild(machineButton);
+        var machineDialog = new FileDialog
+        {
+            FileMode = FileDialog.FileModeEnum.OpenFile, Access = FileDialog.AccessEnum.Filesystem,
+            Filters = ["*.jsonl, *.gz ; Shadowbox 機器錄製"], UseNativeDialog = true, Title = "選擇機器錄製檔"
+        };
+        AddChild(machineDialog);
+        machineButton.Pressed += () => machineDialog.PopupCenteredRatio(.75f);
+        machineDialog.FileSelected += path =>
+        {
+            // The machine's blocks have to leave the static scene, so the view is built again with it included.
+            VoxelPreview? next = null;
+            try
+            {
+                next = new VoxelPreview();
+                GetParent().AddChild(next);
+                next.OpenSavedContents(contents, resources, overlays, machinePaths.Append(path));
+                next.Position = Position;
+                next.Size = Size;
+                next.View(_target, _yaw, _pitch, _distance);
+                next.Weather.EaseSeconds = 0;
+                next.SetWeather(Weather.Kind, Weather.Strength);
+                QueueFree();
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or System.Text.Json.JsonException or InvalidOperationException)
+            {
+                next?.QueueFree();
+                labels.Text = "無法加入機器錄製：" + ex.Message;
+            }
+        };
         var bot = new Button { Text = "播放假人錄製", TooltipText = "Shadowbox Recorder（伺服器端錄製）錄下的 Epic Fight 假人演示 .jsonl" };
         actions.AddChild(bot);
         var botDialog = new FileDialog
@@ -322,6 +451,8 @@ public partial class VoxelPreview : Window
 
         void ReplaceVisual(SavedWorldContents display, bool refreshFluids)
         {
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            using var counted = new Counted(() => { VisualRebuilds++; VisualRebuildMilliseconds += watch.Elapsed.TotalMilliseconds; });
             var replacement = SavedContentsPreview.Build(display, x, z, refreshFluids,
                 includeEntities: false, fluidSkins: fluidSkins, blockTextures: blockTextures);
             overlay.AddChild(replacement);
@@ -345,6 +476,55 @@ public partial class VoxelPreview : Window
         return $"實體 {entities.Count:N0}（村民 {entities.Count(e => e.Id == "minecraft:villager"):N0}） · " +
             $"方塊實體 {blockEntities.Count:N0}（箱子 {blockEntities.Count(e => SavedContentsPreview.IsChest(e.Id)):N0}） · 液體格 {contents.Fluids.Count:N0}";
     }
+
+    /// <summary>How often the liquids and block entities were drawn again, and the time that took.</summary>
+    public int VisualRebuilds { get; private set; }
+    public double VisualRebuildMilliseconds { get; private set; }
+    private sealed class Counted(Action done) : IDisposable { public void Dispose() => done(); }
+    /// <summary>The memory readout at the right of the weather row.</summary>
+    public MemoryMeter Memory { get; private set; } = null!;
+    private Button? _localButton;
+    /// <summary>Presses 「開始本機推算」, as the user would.</summary>
+    public void StartLocalSimulation() => _localButton?.EmitSignal(BaseButton.SignalName.Pressed);
+
+    private Image? _weatherRain, _weatherSnow;
+    private readonly Dictionary<string, Image> _particlePixels = new();
+    private MinecraftAssets? _machineAssets;
+    private readonly List<(MachineReplay Replay, CheckButton Power, Label State)> _machines = [];
+    private OptionButton _weatherKind = null!;
+    private HSlider _weatherStrength = null!;
+    private Label _weatherState = null!;
+    /// <summary>The weather of this view; change it at any time with <see cref="SetWeather"/>.</summary>
+    public Weather Weather { get; } = new() { Name = "Weather" };
+    internal IReadOnlyList<MachineReplay> Machines => _machines.Select(m => m.Replay).ToList();
+
+    public void SetWeather(WeatherKind kind, float strength = 1)
+    {
+        Weather.Set(kind, strength);
+        _weatherKind.Selected = (int)kind;
+        _weatherStrength.SetValueNoSignal(strength * 100);
+    }
+
+    /// <summary>Switches a machine in the scene on or off, as its row's switch does.</summary>
+    public void SwitchMachine(int index, bool on) => _machines[index].Power.ButtonPressed = on;
+
+    /// <summary>Points the camera: target in scene coordinates, angles in radians.</summary>
+    public void View(Vector3 target, float yaw, float pitch, float distance)
+    {
+        _followedVillager = null;
+        FollowBot = false;
+        (_target, _yaw, _pitch, _distance) = (target, yaw, pitch, distance);
+        UpdateCamera();
+    }
+
+    private static string Describe(MachineReplay machine) => machine.Phase switch
+    {
+        MachinePhase.Off => machine.On ? "啟動中" : "已停機",
+        MachinePhase.Starting => machine.On ? "啟動中" : $"啟動中 · 啟動完成後關機（約 {machine.PendingSeconds:0} 秒）",
+        MachinePhase.Running => machine.On ? $"運轉中 · TNT {machine.TntCount} · 掉落物 {machine.ItemCount}"
+            : $"運轉中 · {machine.PendingSeconds:0.0} 秒後撥桿關機",
+        _ => machine.On ? $"關機中 · 停穩後再開機（約 {machine.PendingSeconds:0} 秒）" : $"關機中 · 剩餘 TNT {machine.TntCount}"
+    };
 
     private SavedWorldContents? _savedContents;
     private Node3D? _savedOverlay;
@@ -449,6 +629,11 @@ public partial class VoxelPreview : Window
         var world=new Node3D(); AddChild(world);
         var environment=new WorldEnvironment { Environment=new Godot.Environment { BackgroundMode=Godot.Environment.BGMode.Color, BackgroundColor=new Color("#a1c9f2"), AmbientLightSource=Godot.Environment.AmbientSource.Color, AmbientLightColor=Colors.White, AmbientLightEnergy=0.7f } };
         world.AddChild(environment);
+        var particles = new SpriteParticles { Name = "WeatherParticles" };
+        particles.Configure(id => _particlePixels.GetValueOrDefault(id));
+        world.AddChild(particles);
+        world.AddChild(Weather);
+        Weather.Configure(environment.Environment, _weatherRain, _weatherSnow, particles);
         var sun=new DirectionalLight3D { RotationDegrees=new Vector3(-55,-30,0),LightEnergy=0.8f }; world.AddChild(sun);
         _model=new MeshInstance3D { Mesh=mesh }; world.AddChild(_model);
         _camera=new Camera3D { Near=0.1f,Far=10000,Current=true }; world.AddChild(_camera);
@@ -499,12 +684,49 @@ public partial class VoxelPreview : Window
             play.Disabled=players.All(p=>p.GetAnimationList().All(n=>n=="RESET"));
             play.Pressed+=()=>{foreach(var player in players){if(player.IsPlaying())player.Pause();else{var animation=player.GetAnimationList().FirstOrDefault(n=>n!="RESET");if(animation is not null){player.GetAnimation(animation).LoopMode=Animation.LoopModeEnum.Linear;player.Play(animation);}}}};
         }
+        var weatherRow=new HBoxContainer();toolbar.AddChild(weatherRow);
+        weatherRow.AddChild(new Label { Text="天氣" });
+        _weatherKind=new OptionButton { TooltipText="隨時切換；和遊戲一樣約 5 秒漸變。下雨時寒冷生態域下雪、乾燥生態域不下；選「下雪」則全區下雪。" };
+        foreach(var name in new[]{"晴天","下雨","雷雨","下雪"})_weatherKind.AddItem(name);
+        weatherRow.AddChild(_weatherKind);
+        weatherRow.AddChild(new Label { Text="強度" });
+        _weatherStrength=new HSlider { MinValue=10,MaxValue=100,Step=5,Value=100,CustomMinimumSize=new Vector2(160,0),SizeFlagsVertical=Control.SizeFlags.ShrinkCenter };
+        weatherRow.AddChild(_weatherStrength);
+        _weatherState=new Label();weatherRow.AddChild(_weatherState);
+        weatherRow.AddChild(new Control { SizeFlagsHorizontal=Control.SizeFlags.ExpandFill });
+        Memory=new MemoryMeter { Name="Memory" };weatherRow.AddChild(Memory);
+        _weatherKind.ItemSelected+=index=>Weather.Set((WeatherKind)index,(float)_weatherStrength.Value/100);
+        _weatherStrength.ValueChanged+=value=>Weather.Set(Weather.Kind,(float)value/100);
         CloseRequested+=QueueFree;
+        TreeExited+=()=>Callable.From(TrimMemory).CallDeferred();
         PopupCentered(); UpdateCamera();
+        Callable.From(TrimMemory).CallDeferred();
+    }
+    /// <summary>
+    /// Returns what building (or closing) a scene left behind to the system. Reading a world leaves several times
+    /// the finished scene's size as garbage, and an idle viewer allocates too little for .NET to collect it by itself.
+    /// </summary>
+    internal static void TrimMemory()
+    {
+        System.Runtime.GCSettings.LargeObjectHeapCompactionMode=System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce;
+        GC.Collect(GC.MaxGeneration,GCCollectionMode.Aggressive,true,true);
     }
     public override void _Process(double delta)
     {
-        if(_camera is null || !HasFocus()) return;
+        if(_camera is null) return;
+        Weather.Focus=_target;
+        if(_weatherState is not null)
+        {
+            float wanted=Weather.Kind==WeatherKind.Clear?0:Weather.Strength;
+            string text=Mathf.IsEqualApprox(Weather.Level,wanted)?"":Weather.Level<wanted?$"轉變中 {Weather.Level/Mathf.Max(wanted,.01f):P0}":"放晴中";
+            if(_weatherState.Text!=text)_weatherState.Text=text;
+        }
+        foreach(var (machine,_,state) in _machines)
+        {
+            string text=Describe(machine);
+            if(state.Text!=text)state.Text=text;
+        }
+        if(!HasFocus()) return;
         var move=Vector3.Zero;
         if(Input.IsPhysicalKeyPressed(Key.W))move.Z-=1;
         if(Input.IsPhysicalKeyPressed(Key.S))move.Z+=1;

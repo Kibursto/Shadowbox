@@ -1,25 +1,24 @@
-using System.Text.Json;
 using Godot;
 using Shadowbox.Core;
 
 namespace Shadowbox.Viewer;
 
 /// <summary>
-/// Plays back a machine recording (tools/Shadowbox.MachineRecorder: per-tick block changes and entities from a vanilla
-/// server running a copy of the world) inside the read-only scene. Blocks in the recorded box are rebuilt with the
-/// client's block models when they change; primed TNT, dropped items and explosions are drawn as actors.
+/// A recorded machine with a switch, drawn inside the read-only scene. The recording (tools/Shadowbox.MachineRecorder:
+/// per-tick block changes and entities from the real game running a copy of the world) is cut into start, loop and
+/// stop by <see cref="MachineRecording"/>; this node draws whatever frame <see cref="MachinePlayback"/> is on.
+/// Blocks are rebuilt with the client's block models when they change; pistons slide their loads; primed TNT,
+/// dropped items, explosions, smoke and notes are drawn the way the game draws them. Nothing is simulated here.
 /// </summary>
 internal partial class MachineReplay : Node3D
 {
-    private sealed record Entity(string Id, string Uuid, Vector3 Position, string? Item, int Fuse);
-    private sealed record Frame(long Tick, List<(Vector3I Cell, string State)> Changes, List<Entity> Entities, string? Note);
-
-    private readonly List<Frame> _frames = [];
+    private MachineRecording _recording = null!;
+    private MachinePlayback _playback = null!;
     private readonly Dictionary<Vector3I, Voxel> _blocks = new();
     private MinecraftAssets _assets = null!;
     private SavedTerrain? _outside;
     private AreaReport _report = null!;
-    private Vector3I _origin;
+    private Vector3I _origin, _min, _max;
     private readonly Node3D _machine = new() { Name = "Machine" };
     private const int SectionSize = 8;
     private readonly Dictionary<Vector3I, Node3D> _sections = new();
@@ -27,74 +26,62 @@ internal partial class MachineReplay : Node3D
     private readonly Dictionary<string, Material> _materials = new();
     private readonly Dictionary<string, bool> _occluding = new();
     private Func<Voxel, bool> _occlusionTest = _ => true;
-    private Vector3I _min, _max;
-    private readonly List<MeshInstance3D> _tntPool = [], _flashPool = [], _itemPool = [], _blastPool = [];
+    private readonly List<MeshInstance3D> _tntPool = [], _flashPool = [], _itemPool = [], _movingPool = [];
     private Material _flashMaterial = null!;
-    private readonly Dictionary<string, Mesh> _itemMeshes = new();
+    private readonly Dictionary<string, Mesh> _itemMeshes = new(), _stateMeshes = new();
     private readonly Node3D _actors = new() { Name = "ReplayActors" };
-    private readonly Dictionary<string, Material> _itemMaterials = new();
     private Mesh _tntMesh = null!;
-    private readonly List<(Vector3 Position, float Age)> _blasts = [];
-    private Dictionary<string, Entity> _lastTnt = new();
-    private int _frame = -1;
+    private SpriteParticles _particles = null!;
+    // Entities are drawn one tick behind, gliding from where they were to where they are, as the game's client does.
+    private Dictionary<string, MachineEntity> _before = new(), _now = new();
+    private IReadOnlyList<MovingBlock> _moving = [];
     private double _clock;
 
-    /// <summary>Blocks with world z greater than this are hidden, opening a cross-section toward the camera.</summary>
-    public int? CutZ { get => _cutZ; set { if (_cutZ != value) { _cutZ = value; MarkAll(); } } }
-    private int? _cutZ;
-    public bool Playing { get; set; }
-    public int FrameIndex => _frame;
-    public int FrameCount => _frames.Count;
-    public string? LastNote { get; private set; }
-    public int LastNoteFrame { get; private set; } = -1000;
+    public MachineRecording Recording => _recording;
+    public MachinePhase Phase => _playback.Phase;
+    public bool On => _playback.On;
+    public int Frame => _playback.Frame;
+    /// <summary>Seconds until a switch that could not act at once takes effect.</summary>
+    public float PendingSeconds => _playback.PendingTicks / 20f;
     public int TntCount { get; private set; }
     public int ItemCount { get; private set; }
     public int Explosions { get; private set; }
-    public int Broken { get; private set; }
-    public int Regrown { get; private set; }
+    public int Moving => _moving.Count;
     /// <summary>Mesh rebuilds and their total time, for measuring playback cost.</summary>
     public int Rebuilds { get; private set; }
     public double RebuildMilliseconds { get; private set; }
+    /// <summary>Centre of the moving parts, in scene coordinates.</summary>
+    public Vector3 Centre => new((_min.X + _max.X + 1) / 2f - _origin.X, (_min.Y + _max.Y + 1) / 2f, (_min.Z + _max.Z + 1) / 2f - _origin.Z);
+    public float Radius => ((Vector3)(_max - _min)).Length() / 2 + 2;
 
-    public static (Vector3I Min, Vector3I Max) Box(string recording)
+    public void Switch(bool on) => _playback.Switch(on);
+
+    /// <summary>
+    /// The part of the recorded box this replay draws itself: everything that ever changes, plus one block around
+    /// it. The rest of the box never moves and stays part of the static scene.
+    /// </summary>
+    public static (Vector3I Min, Vector3I Max) Box(MachineRecording recording)
     {
-        using var reader = new StreamReader(recording);
-        using var first = JsonDocument.Parse(reader.ReadLine() ?? throw new InvalidDataException("Empty recording."));
-        var cells = first.RootElement.GetProperty("changes").EnumerateArray()
-            .Select(c => new Vector3I(c[0].GetInt32(), c[1].GetInt32(), c[2].GetInt32())).ToArray();
-        return (new(cells.Min(c => c.X), cells.Min(c => c.Y), cells.Min(c => c.Z)),
-            new(cells.Max(c => c.X), cells.Max(c => c.Y), cells.Max(c => c.Z)));
+        var cells = recording.StateAt(0).Keys.ToArray();
+        if (cells.Length == 0) return (new(recording.Min.X, recording.Min.Y, recording.Min.Z), new(recording.Max.X, recording.Max.Y, recording.Max.Z));
+        int Clamp(int value, int low, int high) => Math.Clamp(value, low, high);
+        return (new(Clamp(cells.Min(c => c.X) - 1, recording.Min.X, recording.Max.X), Clamp(cells.Min(c => c.Y) - 1, recording.Min.Y, recording.Max.Y),
+                Clamp(cells.Min(c => c.Z) - 1, recording.Min.Z, recording.Max.Z)),
+            new(Clamp(cells.Max(c => c.X) + 1, recording.Min.X, recording.Max.X), Clamp(cells.Max(c => c.Y) + 1, recording.Min.Y, recording.Max.Y),
+                Clamp(cells.Max(c => c.Z) + 1, recording.Min.Z, recording.Max.Z)));
     }
 
-    /// <summary>Cells below this Y are left to the static scene (for example a river under the machine).</summary>
-    public int FloorY { get; private set; } = int.MinValue;
-
-    public void Load(string recording, MinecraftAssets assets, AreaReport report, SavedTerrain? outside, int floorY = int.MinValue)
+    public void Load(MachineRecording recording, MinecraftAssets assets, AreaReport report, SavedTerrain? outside)
     {
-        FloorY = floorY;
+        _recording = recording;
+        _playback = new MachinePlayback(recording);
         _assets = assets;
         _report = report;
         _outside = outside;
         _origin = new Vector3I(report.Selection.MinX, 0, report.Selection.MinZ);
-        foreach (var line in File.ReadLines(recording))
-        {
-            using var doc = JsonDocument.Parse(line);
-            var root = doc.RootElement;
-            var changes = root.GetProperty("changes").EnumerateArray().Select(c =>
-                (new Vector3I(c[0].GetInt32(), c[1].GetInt32(), c[2].GetInt32()), c[3].GetString()!))
-                .Where(c => c.Item1.Y >= floorY).ToList();
-            var entities = root.GetProperty("entities").EnumerateArray().Select(e => new Entity(
-                e.GetProperty("id").GetString()!, e.GetProperty("uuid").GetString() ?? "",
-                new Vector3((float)e.GetProperty("x").GetDouble() - _origin.X, (float)e.GetProperty("y").GetDouble(),
-                    (float)e.GetProperty("z").GetDouble() - _origin.Z),
-                e.TryGetProperty("item", out var item) && item.ValueKind == JsonValueKind.String ? item.GetString() : null,
-                e.TryGetProperty("fuse", out var fuse) && fuse.ValueKind == JsonValueKind.Number ? fuse.GetInt32() : 80)).ToList();
-            _frames.Add(new(root.GetProperty("tick").GetInt64(), changes, entities,
-                root.TryGetProperty("note", out var note) ? note.GetString() : null));
-        }
-        var cells = _frames.SelectMany(f => f.Changes).Select(c => c.Cell).ToArray();
-        _min = new(cells.Min(c => c.X), cells.Min(c => c.Y), cells.Min(c => c.Z));
-        _max = new(cells.Max(c => c.X), cells.Max(c => c.Y), cells.Max(c => c.Z));
+        (_min, _max) = Box(recording);
+        foreach (var c in recording.Frames[0].Changes)
+            if (Inside(c.X, c.Y, c.Z) && c.State != MachineRecording.Air) _blocks[new(c.X, c.Y, c.Z)] = Parse(new(c.X, c.Y, c.Z), c.State);
         _occlusionTest = TexturedMeshBuilder.OcclusionTest(assets);
         _flashMaterial = new StandardMaterial3D
         {
@@ -103,57 +90,117 @@ internal partial class MachineReplay : Node3D
         };
         AddChild(_machine);
         AddChild(_actors);
-        _tntMesh = TntMesh();
-        Step();
+        _particles = new SpriteParticles { Name = "Particles" };
+        _particles.Configure(id => TryPixels(id));
+        AddChild(_particles);
+        _tntMesh = BlockMesh("minecraft:tnt", centred: true);
+        // Meshes for everything a piston will carry, built up front so the first push does not stutter.
+        foreach (var state in recording.Frames.SelectMany(f => f.Moving).Select(m => m.State).Distinct())
+        {
+            StateMesh(state);
+            if (MachineRecording.Name(state) == "minecraft:piston_head") StateMesh(state.Replace("short=false", "short=true"));
+            if (MachineRecording.Name(state) is "minecraft:piston" or "minecraft:sticky_piston")
+            {
+                StateMesh(state.Replace("extended=false", "extended=true"));
+                StateMesh(HeadOf(state, false));
+                StateMesh(HeadOf(state, true));
+            }
+        }
+        MarkAll();
+        Rebuild();
     }
 
     public override void _Process(double delta)
     {
-        if (Playing && _frame + 1 < _frames.Count)
+        if (_playback is null) return;
+        bool idle = _playback.Phase == MachinePhase.Off && !_playback.On;
+        if (idle && _dirtySections.Count == 0 && _now.Count == 0 && _before.Count == 0) { _clock = 0; return; }
+        _clock += Math.Min(delta, .25);
+        while (_clock >= .05)
         {
-            _clock += delta;
-            while (_clock >= .05 && _frame + 1 < _frames.Count) { _clock -= .05; Step(); }
+            _clock -= .05;
+            Step();
         }
         if (_dirtySections.Count > 0) Rebuild();
-        for (int i = _blasts.Count - 1; i >= 0; i--)
-        {
-            var (position, age) = _blasts[i];
-            _blasts[i] = (position, age + (float)delta);
-            if (age > .6f) _blasts.RemoveAt(i);
-        }
         DrawActors((float)Math.Clamp(_clock / .05, 0, 1));
     }
 
     private void Step()
     {
-        _frame++;
-        var frame = _frames[_frame];
-        foreach (var (cell, state) in frame.Changes)
+        var step = _playback.Advance();
+        _before = _now;
+        if (step is null) { _now = new(); _moving = []; return; }
+        var frame = _recording.Frames[step.Frame];
+        foreach (var change in step.Changes)
         {
+            var cell = new Vector3I(change.X, change.Y, change.Z);
+            if (!Inside(cell.X, cell.Y, cell.Z)) continue;
+            _blocks.TryGetValue(cell, out var old);
             MarkDirty(cell);
-            bool tower = _frame > 0 && cell.Y <= 80;
-            if (state == "minecraft:air")
-            {
-                if (_blocks.Remove(cell) && tower) Broken++;
-            }
-            else
-            {
-                if (tower && state == "minecraft:cobblestone" && !_blocks.ContainsKey(cell)) Regrown++;
-                _blocks[cell] = Parse(cell, state);
-            }
+            if (change.State == MachineRecording.Air) _blocks.Remove(cell);
+            else _blocks[cell] = Parse(cell, change.State);
+            if (!step.Jumped) Effects(cell, old, change.State);
         }
-        if (frame.Note is not null) { LastNote = frame.Note; LastNoteFrame = _frame; }
-        var tnt = frame.Entities.Where(e => e.Id == "minecraft:tnt").ToDictionary(e => e.Uuid);
-        foreach (var (uuid, gone) in _lastTnt)
-            if (!tnt.ContainsKey(uuid))
-            {
-                Explosions++;
-                _blasts.Add((gone.Position + new Vector3(0, .5f, 0), 0));
-            }
-        _lastTnt = tnt;
-        TntCount = tnt.Count;
+        _now = new Dictionary<string, MachineEntity>();
+        foreach (var e in frame.Entities) _now[e.Uuid] = e;
+        if (step.Jumped) _before = Matched(_before, _now);
+        else
+            foreach (var (uuid, gone) in _before)
+                if (gone.Id == "minecraft:tnt" && !_now.ContainsKey(uuid))
+                {
+                    Explosions++;
+                    _particles.Explode(Scene(gone) + new Vector3(0, .5f, 0));
+                }
+        foreach (var e in frame.Entities)
+            if (e.Id == "minecraft:tnt") _particles.Puff(Scene(e) + new Vector3(0, 1, 0));
+        _moving = frame.Moving;
+        TntCount = frame.Entities.Count(e => e.Id == "minecraft:tnt");
         ItemCount = frame.Entities.Count(e => e.Id == "minecraft:item");
     }
+
+    /// <summary>What the game shows when a block changes: smoke where lava turns to stone, a note above a note block.</summary>
+    private void Effects(Vector3I cell, Voxel? old, string state)
+    {
+        string name = MachineRecording.Name(state);
+        var at = new Vector3(cell.X - _origin.X, cell.Y, cell.Z - _origin.Z);
+        if (old is null && name is "minecraft:cobblestone" or "minecraft:stone" or "minecraft:obsidian" or "minecraft:basalt" &&
+            Neighbours(cell).Any(n => _blocks.TryGetValue(n, out var block) && block.Id == "minecraft:lava"))
+            _particles.Fizz(at);
+        if (name == "minecraft:note_block" && MachineRecording.Property(state, "powered") == "true" &&
+            old?.Properties?.GetValueOrDefault("powered") == "false" && !_blocks.ContainsKey(cell + Vector3I.Up))
+            _particles.PlayNote(at + new Vector3(.5f, 1.2f, .5f), int.TryParse(MachineRecording.Property(state, "note"), out int note) ? note : 0);
+    }
+
+    private static IEnumerable<Vector3I> Neighbours(Vector3I cell) =>
+        [cell + Vector3I.Up, cell + Vector3I.Down, cell + Vector3I.Left, cell + Vector3I.Right, cell + Vector3I.Forward, cell + Vector3I.Back];
+
+    /// <summary>
+    /// After a jump to another part of the recording the entities are different ones in much the same places.
+    /// Each new entity takes over the nearest old one of its kind, so it glides into place rather than popping.
+    /// </summary>
+    private static Dictionary<string, MachineEntity> Matched(Dictionary<string, MachineEntity> old, Dictionary<string, MachineEntity> now)
+    {
+        var result = new Dictionary<string, MachineEntity>();
+        var free = old.Values.ToList();
+        foreach (var (uuid, e) in now)
+        {
+            int best = -1;
+            double distance = 4;
+            for (int i = 0; i < free.Count; i++)
+            {
+                var o = free[i];
+                if (o.Id != e.Id || o.Item != e.Item || e.Id == "minecraft:tnt" && Math.Abs(o.Fuse - e.Fuse) > 1) continue;
+                double d = (o.X - e.X) * (o.X - e.X) + (o.Y - e.Y) * (o.Y - e.Y) + (o.Z - e.Z) * (o.Z - e.Z);
+                if (d < distance) { distance = d; best = i; }
+            }
+            if (best < 0) continue;
+            result[uuid] = free[best];
+            free.RemoveAt(best);
+        }
+        return result;
+    }
+
+    private Vector3 Scene(MachineEntity e) => new((float)e.X - _origin.X, (float)e.Y, (float)e.Z - _origin.Z);
 
     private static Voxel Parse(Vector3I cell, string state)
     {
@@ -171,25 +218,22 @@ internal partial class MachineReplay : Node3D
     /// <summary>Marks the cell's section, plus neighbours whose faces it can hide, for rebuilding.</summary>
     private void MarkDirty(Vector3I cell)
     {
-        for (int dx = -1; dx <= 1; dx++) for (int dy = -1; dy <= 1; dy++) for (int dz = -1; dz <= 1; dz++)
-            if (Math.Abs(dx) + Math.Abs(dy) + Math.Abs(dz) <= 1) _dirtySections.Add(SectionOf(cell + new Vector3I(dx, dy, dz)));
+        _dirtySections.Add(SectionOf(cell));
+        foreach (var next in Neighbours(cell)) _dirtySections.Add(SectionOf(next));
     }
 
     private void MarkAll()
     {
         foreach (var cell in _blocks.Keys) _dirtySections.Add(SectionOf(cell));
-        foreach (var section in _sections.Keys) _dirtySections.Add(section);
     }
 
     private bool Inside(int x, int y, int z) =>
         x >= _min.X && x <= _max.X && y >= _min.Y && y <= _max.Y && z >= _min.Z && z <= _max.Z;
 
-    private bool Visible(Voxel v) => _cutZ is not int cut || v.Z <= cut;
-
     private bool Occludes(int x, int y, int z)
     {
         if (!Inside(x, y, z)) return _outside?.Occludes(x, y, z) == true;
-        if (!_blocks.TryGetValue(new(x, y, z), out var block) || !Visible(block)) return false;
+        if (!_blocks.TryGetValue(new(x, y, z), out var block)) return false;
         var key = block.Id + (block.Properties is { Count: > 0 } p ? string.Join(",", p.Select(kv => kv.Key + "=" + kv.Value)) : "");
         if (!_occluding.TryGetValue(key, out var result)) _occluding[key] = result = _occlusionTest(block);
         return result;
@@ -198,9 +242,9 @@ internal partial class MachineReplay : Node3D
     private void Rebuild()
     {
         var watch = System.Diagnostics.Stopwatch.StartNew();
-        var dirty = _dirtySections.ToArray();
+        var dirty = _dirtySections.ToHashSet();
         _dirtySections.Clear();
-        var bySection = _blocks.Values.Where(Visible).GroupBy(v => SectionOf(new(v.X, v.Y, v.Z)))
+        var bySection = _blocks.Values.GroupBy(v => SectionOf(new(v.X, v.Y, v.Z)))
             .Where(g => dirty.Contains(g.Key)).ToDictionary(g => g.Key, g => g.ToList());
         foreach (var section in dirty)
         {
@@ -223,7 +267,7 @@ internal partial class MachineReplay : Node3D
                 if (builder.IsEmpty) continue;
                 if (!_materials.TryGetValue("entity|" + texture, out var material))
                     _materials["entity|" + texture] = material = texture[0] == '#'
-                        ? EntityMeshBuilder.Skin(null, new Color(texture)) : EntityMeshBuilder.Skin(TryTexture(texture));
+                        ? EntityMeshBuilder.Skin(null, new Color(texture)) : EntityMeshBuilder.Skin(TryPixels(texture) is { } image ? ImageTexture.CreateFromImage(image) : null);
                 node.AddChild(new MeshInstance3D { Mesh = builder.Commit(material) });
             }
             _sections[section] = node;
@@ -233,33 +277,45 @@ internal partial class MachineReplay : Node3D
         RebuildMilliseconds += watch.Elapsed.TotalMilliseconds;
     }
 
-    private Texture2D? TryTexture(string id)
+    private Image? TryPixels(string id)
     {
-        try { return _assets.Texture(id).Texture; }
+        try { return _assets.Texture(id).Pixels; }
         catch (InvalidDataException) { return null; }
     }
 
-    private Mesh TntMesh()
+    /// <summary>The client's model of one block state as a stand-alone mesh, its corner (or its base centre) at the origin.</summary>
+    private Mesh BlockMesh(string state, bool centred = false)
     {
-        var mesh = new ArrayMesh();
-        void Face(string texture, Vector3[] corners)
+        try
         {
-            var arrays = new Godot.Collections.Array();
-            arrays.Resize((int)Mesh.ArrayType.Max);
-            arrays[(int)Mesh.ArrayType.Vertex] = new[] { corners[0], corners[1], corners[2], corners[0], corners[2], corners[3] };
-            arrays[(int)Mesh.ArrayType.TexUV] = new[] { new Vector2(0, 1), new Vector2(1, 1), new Vector2(1, 0), new Vector2(0, 1), new Vector2(1, 0), new Vector2(0, 0) };
-            mesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, arrays);
-            mesh.SurfaceSetMaterial(mesh.GetSurfaceCount() - 1, EntityMeshBuilder.Skin(TryTexture(texture), new Color("db3a2e")));
+            var voxel = Parse(_origin, state);
+            var built = TexturedMeshBuilder.Build(new VoxelScene(_report, [voxel]), _assets, null, (_, _, _) => false, _materials);
+            if (!centred) return built.Mesh;
+            // Entities are placed by the middle of their base.
+            var shifted = new ArrayMesh();
+            for (int s = 0; s < built.Mesh.GetSurfaceCount(); s++)
+            {
+                var arrays = built.Mesh.SurfaceGetArrays(s);
+                var vertices = arrays[(int)Mesh.ArrayType.Vertex].AsVector3Array();
+                for (int i = 0; i < vertices.Length; i++) vertices[i] -= new Vector3(.5f, 0, .5f);
+                arrays[(int)Mesh.ArrayType.Vertex] = vertices;
+                shifted.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, arrays);
+                shifted.SurfaceSetMaterial(s, built.Mesh.SurfaceGetMaterial(s));
+            }
+            return shifted;
         }
-        Vector3 P(float x, float y, float z) => new(x - .5f, y, z - .5f);
-        Face("minecraft:block/tnt_side", [P(0, 0, 1), P(1, 0, 1), P(1, 1, 1), P(0, 1, 1)]);
-        Face("minecraft:block/tnt_side", [P(1, 0, 0), P(0, 0, 0), P(0, 1, 0), P(1, 1, 0)]);
-        Face("minecraft:block/tnt_side", [P(0, 0, 0), P(0, 0, 1), P(0, 1, 1), P(0, 1, 0)]);
-        Face("minecraft:block/tnt_side", [P(1, 0, 1), P(1, 0, 0), P(1, 1, 0), P(1, 1, 1)]);
-        Face("minecraft:block/tnt_top", [P(0, 1, 1), P(1, 1, 1), P(1, 1, 0), P(0, 1, 0)]);
-        Face("minecraft:block/tnt_bottom", [P(0, 0, 0), P(1, 0, 0), P(1, 0, 1), P(0, 0, 1)]);
-        return mesh;
+        catch (Exception ex) when (ex is InvalidDataException or InvalidOperationException or KeyNotFoundException)
+        {
+            return new BoxMesh { Size = Vector3.One, Material = EntityMeshBuilder.Skin(null, new Color("888888")) };
+        }
     }
+
+    private Mesh StateMesh(string state) =>
+        _stateMeshes.TryGetValue(state, out var mesh) ? mesh : _stateMeshes[state] = BlockMesh(state);
+
+    private static string HeadOf(string piston, bool shortArm) =>
+        $"minecraft:piston_head[facing={MachineRecording.Property(piston, "facing")},short={(shortArm ? "true" : "false")}," +
+        $"type={(MachineRecording.Name(piston) == "minecraft:sticky_piston" ? "sticky" : "normal")}]";
 
     private MeshInstance3D Pooled(List<MeshInstance3D> pool, int index)
     {
@@ -280,24 +336,20 @@ internal partial class MachineReplay : Node3D
 
     private void DrawActors(float t)
     {
-        if (_frame < 0) return;
-        var now = _frames[_frame];
-        var next = _frame + 1 < _frames.Count ? _frames[_frame + 1] : now;
-        var ahead = next.Entities.ToDictionary(e => e.Uuid);
-        int tnt = 0, flashes = 0, items = 0, blasts = 0;
-        foreach (var e in now.Entities)
+        int tnt = 0, flashes = 0, items = 0, moving = 0;
+        foreach (var e in _now.Values)
         {
-            var position = ahead.TryGetValue(e.Uuid, out var later) ? e.Position.Lerp(later.Position, t) : e.Position;
+            var position = _before.TryGetValue(e.Uuid, out var earlier) ? Scene(earlier).Lerp(Scene(e), t) : Scene(e);
             if (e.Id == "minecraft:tnt")
             {
                 // TntRenderer: swell during the last 10 ticks, flash white every 5 ticks.
-                float fuse = e.Fuse - t, scale = 1;
+                float fuse = e.Fuse + 1 - t, scale = 1;
                 if (fuse < 10) { float f = Mathf.Clamp(1 - fuse / 10, 0, 1); scale = 1 + f * f * f * f * .3f; }
                 var basis = Basis.FromScale(Vector3.One * scale);
                 var block = Pooled(_tntPool, tnt++);
                 block.Mesh = _tntMesh;
                 block.Transform = new Transform3D(basis, position);
-                if ((int)(e.Fuse / 5f) % 2 == 0)
+                if (e.Fuse / 5 % 2 == 0)
                 {
                     var flash = Pooled(_flashPool, flashes++);
                     flash.Mesh ??= new BoxMesh { Size = Vector3.One * 1.02f, Material = _flashMaterial };
@@ -306,36 +358,38 @@ internal partial class MachineReplay : Node3D
             }
             else if (e.Id == "minecraft:item")
             {
-                float spin = (float)(Time.GetTicksMsec() / 600.0) + e.Uuid.GetHashCode() % 7;
+                // ItemEntityRenderer: a quarter-size block that bobs and turns.
+                float spin = (float)(Time.GetTicksMsec() / 1000.0) + Math.Abs(e.Uuid.GetHashCode() % 628) / 100f;
                 var item = Pooled(_itemPool, items++);
                 var kind = e.Item ?? "minecraft:stone";
-                if (!_itemMeshes.TryGetValue(kind, out var box))
-                    _itemMeshes[kind] = box = new BoxMesh { Size = Vector3.One * .25f, Material = ItemMaterial(kind) };
-                item.Mesh = box;
-                item.Transform = new Transform3D(new Basis(Vector3.Up, spin), position + new Vector3(0, Mathf.Sin(spin * 1.3f) * .05f + .15f, 0));
+                if (!_itemMeshes.TryGetValue(kind, out var mesh)) _itemMeshes[kind] = mesh = BlockMesh(kind, centred: true);
+                item.Mesh = mesh;
+                item.Transform = new Transform3D(new Basis(Vector3.Up, spin).Scaled(Vector3.One * .25f),
+                    position + new Vector3(0, Mathf.Sin(spin * 2) * .1f + .1f + .0625f, 0));
             }
         }
-        foreach (var (position, age) in _blasts)
+        foreach (var m in _moving)
         {
-            float k = age / .6f, radius = .8f + 3.2f * Mathf.Sqrt(k);
-            var blast = Pooled(_blastPool, blasts++);
-            if (blast.Mesh is not SphereMesh sphere)
-                blast.Mesh = sphere = new SphereMesh { Radius = 1, Height = 2, Material = new StandardMaterial3D
-                {
-                    ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded, Transparency = BaseMaterial3D.TransparencyEnum.Alpha
-                } };
-            ((StandardMaterial3D)sphere.Material).AlbedoColor = new Color(1, .9f - .5f * k, .55f - .45f * k, .75f * (1 - k));
-            blast.Transform = new Transform3D(Basis.FromScale(Vector3.One * radius), position);
+            // PistonHeadRenderer: the load starts one block back (or forward, when pulled) and slides into its cell.
+            float progress = Mathf.Clamp(m.Progress - .5f * (1 - t), 0, 1);
+            var step = MachineRecording.Step(m.Facing);
+            var cell = new Vector3(m.X - _origin.X, m.Y, m.Z - _origin.Z);
+            var offset = new Vector3(step.X, step.Y, step.Z) * (m.Extending ? progress - 1 : 1 - progress);
+            string name = MachineRecording.Name(m.State), state = m.State;
+            if (m.Source && !m.Extending && name is "minecraft:piston" or "minecraft:sticky_piston")
+            {
+                // A base pulling back: the base stays put, its head slides home.
+                var body = Pooled(_movingPool, moving++);
+                body.Mesh = StateMesh(m.State.Replace("extended=false", "extended=true"));
+                body.Position = cell;
+                state = HeadOf(m.State, progress >= .5f);
+            }
+            else if (name == "minecraft:piston_head")
+                state = state.Replace("short=false", progress <= .5f ? "short=true" : "short=false");
+            var load = Pooled(_movingPool, moving++);
+            load.Mesh = StateMesh(state);
+            load.Position = cell + offset;
         }
-        HideFrom(_tntPool, tnt); HideFrom(_flashPool, flashes); HideFrom(_itemPool, items); HideFrom(_blastPool, blasts);
-    }
-
-    private Material ItemMaterial(string? item)
-    {
-        item ??= "minecraft:stone";
-        if (_itemMaterials.TryGetValue(item, out var material)) return material;
-        var name = item.Replace("minecraft:", "");
-        var texture = TryTexture("minecraft:block/" + name) ?? TryTexture("minecraft:item/" + name);
-        return _itemMaterials[item] = EntityMeshBuilder.Skin(texture, new Color("888888"));
+        HideFrom(_tntPool, tnt); HideFrom(_flashPool, flashes); HideFrom(_itemPool, items); HideFrom(_movingPool, moving);
     }
 }

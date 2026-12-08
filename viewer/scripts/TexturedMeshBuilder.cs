@@ -13,11 +13,22 @@ public static class TexturedMeshBuilder
         var mesh=meshes[^1];mesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles,arrays);
         mesh.SurfaceSetMaterial(mesh.GetSurfaceCount()-1,material);
     }
+    private static readonly Shader?[] BlockShaders=new Shader?[4];
+    /// <summary>
+    /// One shader per combination of animated/still and blended/opaque, shared by every block texture. A shader of
+    /// its own for each texture made the graphics driver compile and keep hundreds of identical programs.
+    /// </summary>
+    private static Shader BlockShader(bool animated,bool blend)
+    {
+        int index=(animated?1:0)|(blend?2:0);
+        if(BlockShaders[index] is {} shader && GodotObject.IsInstanceValid(shader))return shader;
+        return BlockShaders[index]=new Shader { Code="shader_type spatial; render_mode unshaded, cull_disabled;\nuniform sampler2D tex : source_color, "+(animated?"filter_nearest":"filter_nearest_mipmap")+", repeat_disable; uniform float frames=1.0; uniform float frame_time=1.0; uniform float opacity=1.0;\nvoid fragment(){ float frame=mod(floor(TIME/frame_time),frames); vec2 uv=vec2(UV.x,(clamp(UV.y,0.00001,0.99999)+frame)/frames); vec4 t=texture(tex,uv); if(t.a<0.1)discard; ALBEDO=t.rgb*COLOR.rgb;"+(blend?" ALPHA=t.a*opacity;":"")+" }" };
+    }
     private sealed record Quad(Vector3[] Points,Vector2[] UV,Vector3 Normal,Vector3I? Cull,string Texture,bool Tint,bool Shade,bool AO,bool Overlay=false);
     private sealed record Shape(List<Quad> Faces,bool Occludes,bool Fallback=false);
     private sealed class Batch
     {
-        public List<Vector3> Vertices=new(),Normals=new();public List<Vector2> UV=new();public List<Color> Colors=new();public List<int> Indices=new();
+        public List<Vector3> Vertices=new();public List<Vector2> UV=new();public List<Color> Colors=new();public List<int> Indices=new();
     }
     private static readonly Dictionary<string,Vector3I> Directions=new() { ["east"]=new(1,0,0),["west"]=new(-1,0,0),["up"]=new(0,1,0),["down"]=new(0,-1,0),["south"]=new(0,0,1),["north"]=new(0,0,-1) };
     private static Vector3 Vector(JsonNode? node)=>node is JsonArray a?new(a[0]!.GetValue<float>(),a[1]!.GetValue<float>(),a[2]!.GetValue<float>()):Vector3.Zero;
@@ -197,7 +208,7 @@ public static class TexturedMeshBuilder
                     }
                     // Small face offset prevents grass overlay z-fighting.
                     batch.Vertices.Add((Vector3)(position-origin)+point+(quad.Overlay?normal*0.0008f:Vector3.Zero));
-                    batch.Normals.Add(normal);batch.UV.Add(quad.UV[i]);
+                    batch.UV.Add(quad.UV[i]);
                     var color=tint*(shade*ao);color.A=1;batch.Colors.Add(color);
                 }
                 batch.Indices.AddRange([start,start+1,start+2,start,start+2,start+3]);
@@ -214,13 +225,13 @@ public static class TexturedMeshBuilder
             }
             else texture=assets.Texture(textureId);
             var arrays=new Godot.Collections.Array();arrays.Resize((int)Mesh.ArrayType.Max);
-            arrays[(int)Mesh.ArrayType.Vertex]=batch.Vertices.ToArray();arrays[(int)Mesh.ArrayType.Normal]=batch.Normals.ToArray();arrays[(int)Mesh.ArrayType.TexUV]=batch.UV.ToArray();arrays[(int)Mesh.ArrayType.Color]=batch.Colors.ToArray();arrays[(int)Mesh.ArrayType.Index]=batch.Indices.ToArray();
+            // No normals: the block shader is unshaded, they would only take room in the vertex buffer.
+            arrays[(int)Mesh.ArrayType.Vertex]=batch.Vertices.ToArray();arrays[(int)Mesh.ArrayType.TexUV]=batch.UV.ToArray();arrays[(int)Mesh.ArrayType.Color]=batch.Colors.ToArray();arrays[(int)Mesh.ArrayType.Index]=batch.Indices.ToArray();
             bool blend=key.Contains('|')||texture.HasTranslucency;
             Material? material=null;
             if(materials is null || !materials.TryGetValue(key,out material))
             {
-                var shader=new Shader { Code="shader_type spatial; render_mode unshaded, cull_disabled;\nuniform sampler2D tex : source_color, "+(texture.Frames==1?"filter_nearest_mipmap":"filter_nearest")+", repeat_disable; uniform float frames=1.0; uniform float frame_time=1.0; uniform float opacity=1.0;\nvoid fragment(){ float frame=mod(floor(TIME/frame_time),frames); vec2 uv=vec2(UV.x,(clamp(UV.y,0.00001,0.99999)+frame)/frames); vec4 t=texture(tex,uv); if(t.a<0.1)discard; ALBEDO=t.rgb*COLOR.rgb;"+(blend?" ALPHA=t.a*opacity;":"")+" }" };
-                var created=new ShaderMaterial { Shader=shader };created.SetShaderParameter("tex",texture.Texture);created.SetShaderParameter("frames",texture.Frames);created.SetShaderParameter("frame_time",texture.FrameTime);created.SetShaderParameter("opacity",key.EndsWith("|water")?0.72f:1f);
+                var created=new ShaderMaterial { Shader=BlockShader(texture.Frames>1,blend) };created.SetShaderParameter("tex",texture.Texture);created.SetShaderParameter("frames",texture.Frames);created.SetShaderParameter("frame_time",texture.FrameTime);created.SetShaderParameter("opacity",key.EndsWith("|water")?0.72f:1f);
                 material=created;
                 if(materials is not null)materials[key]=created;
             }

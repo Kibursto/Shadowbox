@@ -2,7 +2,9 @@
 // The server must be frozen (/tick freeze) with RCON enabled; each step advances one tick, saves, and diffs the box.
 // Usage: Shadowbox.MachineRecorder <world copy> <minX,minY,minZ,maxX,maxY,maxZ> <output.jsonl> <script>
 //   script: semicolon-separated actions, e.g. "wait:40;note:開機;cmd:setblock 1 2 3 lever[powered=true];wait:600"
-//   ("note:" labels the next recorded frame, so a replay can show when the machine was switched on or off)
+//   ("note:" labels the next recorded frame. Label the frame the machine is switched on "開機…" and the one it is
+//    switched off "關機…": Shadowbox cuts the recording into start, loop and stop at those two frames, so let the
+//    machine run for a few minutes in between and wait after switching off until nothing moves any more.)
 // Environment: SHADOWBOX_RCON_PORT (25598), SHADOWBOX_RCON_PASSWORD.
 using System.Diagnostics;
 using System.Net.Sockets;
@@ -11,6 +13,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Shadowbox.Core;
 
+string[] Facings = ["down", "up", "north", "south", "west", "east"];
 var world = args[0];
 var b = args[1].Split(',').Select(int.Parse).ToArray();
 var selection = new AreaSelection("overworld", [new(b[0], b[2]), new(b[3], b[2]), new(b[3], b[5]), new(b[0], b[5])], false, b[1], b[4]);
@@ -67,7 +70,20 @@ void Snapshot(bool full)
             ["z"] = Math.Round(e.Z, 3), ["item"] = item ?? state, ["fuse"] = e.Data["fuse"]?.GetValue<short>(),
         });
     }
+    // Blocks in a piston's grip are block entities, not block states: without them a push shows as two blank ticks.
+    var moving = new JsonArray();
+    foreach (var e in scene.BlockEntities ?? [])
+    {
+        if (e.Id != "minecraft:piston" || e.Data["blockState"] is not JsonObject moved) continue;
+        var name = moved["Name"]?.GetValue<string>() ?? "minecraft:air";
+        if (moved["Properties"] is JsonObject properties && properties.Count > 0)
+            name += "[" + string.Join(",", properties.OrderBy(p => p.Key, StringComparer.Ordinal).Select(p => p.Key + "=" + p.Value)) + "]";
+        moving.Add(new JsonArray((int)e.X, (int)e.Y, (int)e.Z, name,
+            Facings[Math.Clamp(e.Data["facing"]?.GetValue<int>() ?? 0, 0, 5)], e.Data["progress"]?.GetValue<float>() ?? 0,
+            (e.Data["extending"]?.GetValue<sbyte>() ?? 0) != 0, (e.Data["source"]?.GetValue<sbyte>() ?? 0) != 0));
+    }
     var line = new JsonObject { ["frame"] = frame++, ["tick"] = tick, ["changes"] = changes, ["entities"] = entities };
+    if (moving.Count > 0) line["moving"] = moving;
     if (pendingNote is not null) { line["note"] = pendingNote; pendingNote = null; }
     output.WriteLine(line.ToJsonString());
     if (!full) Console.WriteLine($"tick {tick}: {changes.Count} block changes, {entities.Count} entities" +

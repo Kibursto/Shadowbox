@@ -1,0 +1,87 @@
+using Godot;
+using Shadowbox.Core;
+namespace Shadowbox.Viewer;
+
+/// <summary>
+/// Opens 選區原況 and prints where the memory is at each stage: process RSS, the .NET heap (live and committed),
+/// Godot's own allocations and the renderer's buffers and textures.
+/// Args: world, client JAR ("-" for the simplified look), selection "minX,minZ,maxX,maxZ[,minY,maxY]",
+/// idle seconds, then optional "sim" (run the local simulation while idling), "shot" (save stills) and a machine recording.
+/// </summary>
+public partial class MemoryProbe : Node
+{
+    public static string Report(string stage)
+    {
+        long rss = 0, anon = 0;
+        try
+        {
+            foreach (var line in File.ReadLines("/proc/self/status"))
+            {
+                if (line.StartsWith("VmRSS:")) rss = long.Parse(line[6..^2].Trim()) / 1024;
+                if (line.StartsWith("RssAnon:")) anon = long.Parse(line[8..^2].Trim()) / 1024;
+            }
+        }
+        catch (IOException) { rss = (long)(OS.GetStaticMemoryUsage() >> 20); }
+        var info = GC.GetGCMemoryInfo();
+        const double mb = 1048576;
+        return $"MEM {stage,-22} rss={rss,5} anon={anon,5} | net live={GC.GetTotalMemory(false) / mb,6:0} committed={info.TotalCommittedBytes / mb,6:0} " +
+            $"| godot={OS.GetStaticMemoryUsage() / mb,5:0} | buffers={RenderingServer.GetRenderingInfo(RenderingServer.RenderingInfo.BufferMemUsed) / mb,5:0} " +
+            $"textures={RenderingServer.GetRenderingInfo(RenderingServer.RenderingInfo.TextureMemUsed) / mb,4:0} " +
+            $"gc0/1/2={GC.CollectionCount(0)}/{GC.CollectionCount(1)}/{GC.CollectionCount(2)}";
+    }
+
+    public override async void _Ready()
+    {
+        try
+        {
+            var args = OS.GetCmdlineUserArgs();
+            GD.Print(Report("start"));
+            var b = args[2].Split(',').Select(int.Parse).ToArray();
+            var selection = new AreaSelection("overworld", [new(b[0], b[1]), new(b[2], b[1]), new(b[2], b[3]), new(b[0], b[3])],
+                b.Length == 4, b.Length == 4 ? 0 : b[4], b.Length == 4 ? 0 : b[5]);
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            var contents = await Task.Run(() => SavedWorldContents.Read(args[0], selection));
+            GD.Print(Report("world read") + $" seconds={watch.Elapsed.TotalSeconds:0.0} fluids={contents.Fluids.Count} entities={contents.Scene.Entities?.Count}");
+            watch.Restart();
+            var preview = new VoxelPreview();
+            AddChild(preview);
+            string? machine = args.Skip(4).FirstOrDefault(a => a is not ("sim" or "shot"));
+            preview.OpenSavedContents(contents, args[1] == "-" ? null : args[1], null, machine is null ? null : [machine]);
+            contents = null!;
+            preview.Position = Vector2I.Zero;
+            preview.Size = new Vector2I(1280, 800);
+            GD.Print(Report("scene built") + $" seconds={watch.Elapsed.TotalSeconds:0.0} faces={preview.FaceCount}");
+            for (int i = 0; i < 30; i++) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            GD.Print(Report("30 frames"));
+            if (args.Contains("sim")) preview.StartLocalSimulation();
+            if (machine is not null) preview.SwitchMachine(0, true);
+            double seconds = double.Parse(args[3], System.Globalization.CultureInfo.InvariantCulture), step = Math.Max(5, seconds / 6);
+            // Wall-clock time: under software rendering frames are slow and scene timers fall behind.
+            watch.Restart();
+            int frames = 0;
+            for (double t = step; t <= seconds + .01; t += step)
+            {
+                while (watch.Elapsed.TotalSeconds < t) { await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); frames++; }
+                GD.Print($"frames={frames} " + Report($"idle {t:0}s") + $" rebuilds={preview.VisualRebuilds} ms={preview.VisualRebuildMilliseconds:0}");
+            }
+            GC.Collect(2, GCCollectionMode.Aggressive, true, true);
+            for (int i = 0; i < 3; i++) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            GD.Print(Report("after forced GC"));
+            preview.Memory.Refresh();
+            GD.Print("METER " + preview.Memory.Text + "\n" + preview.Memory.TooltipText);
+            if (args.Contains("shot"))
+            {
+                preview.GetTexture().GetImage().SavePng(Path.Combine(Path.GetTempPath(), "shadowbox-probe.png"));
+                preview.View(new Vector3(150, 75, 110), .7f, .5f, 60);
+                for (int i = 0; i < 4; i++) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                preview.GetTexture().GetImage().SavePng(Path.Combine(Path.GetTempPath(), "shadowbox-probe-near.png"));
+            }
+            GetTree().Quit();
+        }
+        catch (Exception ex)
+        {
+            GD.PushError(ex.ToString());
+            GetTree().Quit(1);
+        }
+    }
+}

@@ -45,7 +45,10 @@ public partial class Main : Control
         var title = new Label { Text = "Shadowbox   /   世界檔案室" };
         title.AddThemeFontSizeOverride("font_size", 32);
         column.AddChild(title);
-        column.AddChild(new Label { Text = "桌面測試版 · 世界預覽與選區原況" });
+        var subtitle = new HBoxContainer();
+        column.AddChild(subtitle);
+        subtitle.AddChild(new Label { Text = "桌面測試版 · 世界預覽與選區原況", SizeFlagsHorizontal = SizeFlags.ExpandFill });
+        subtitle.AddChild(new MemoryMeter { Name = "Memory" });
         column.AddChild(new HSeparator());
         var row = new HBoxContainer();
         row.AddThemeConstantOverride("separation", 10);

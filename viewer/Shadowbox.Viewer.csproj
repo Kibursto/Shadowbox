@@ -3,6 +3,9 @@
     <EnableDynamicLoading>true</EnableDynamicLoading>
     <RootNamespace>Shadowbox.Viewer</RootNamespace>
     <TargetFramework>net8.0</TargetFramework>
+    <!-- 記憶體優先：不開背景 GC 執行緒，並讓 GC 多壓縮、少保留已釋放的空間（RAM 目標 < 1 GB） -->
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+    <ServerGarbageCollector>false</ServerGarbageCollector>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\src\Shadowbox.Core\Shadowbox.Core.csproj" />

@@ -168,9 +168,12 @@ internal static class SavedContentsPreview
             MaterialOverride = skin is null ? Material(color) : FluidMaterial(skin, color) });
     }
 
+    private static Shader? _fluidShader;
+
     private static ShaderMaterial FluidMaterial(TextureInfo image, Color color)
     {
-        var shader = new Shader { Code = """
+        // Shared: the liquid surface is rebuilt whenever liquids move, and each rebuild must not compile a shader.
+        if (_fluidShader is null || !GodotObject.IsInstanceValid(_fluidShader)) _fluidShader = new Shader { Code = """
             shader_type spatial;
             render_mode unshaded, cull_disabled;
             uniform sampler2D tex : source_color, filter_nearest;
@@ -184,7 +187,7 @@ internal static class SavedContentsPreview
                 ALPHA = texel.a * tint.a;
             }
             """ };
-        var material = new ShaderMaterial { Shader = shader };
+        var material = new ShaderMaterial { Shader = _fluidShader };
         material.SetShaderParameter("tex", image.Texture);
         material.SetShaderParameter("frames", (float)image.Frames);
         material.SetShaderParameter("frame_time", image.FrameTime);
