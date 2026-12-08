@@ -81,7 +81,7 @@ public partial class SavedContentsSmoke : Node
                 var distant = simulation.Advance(600, 600);
                 Check(distant.ActiveAnimals == 0 && distant.Entities.SequenceEqual(idle.Entities),
                     "Out-of-range actors still advanced");
-                var start = All(preview).OfType<Button>().Single(b => b.Text == "開始本機推算");
+                var start = All(preview).OfType<Button>().Single(b => b.Text == "播放生物錄製");
                 start.EmitSignal(Button.SignalName.Pressed);
                 Label? status = null;
                 for (int i = 0; i < 24 && status is null; i++)

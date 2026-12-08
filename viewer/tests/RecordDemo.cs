@@ -45,7 +45,7 @@ public partial class RecordDemo : Node
             {
                 await Frames(1);
                 preview = app.GetChildren().OfType<VoxelPreview>().FirstOrDefault();
-                start = preview is null ? null : All(preview).OfType<Button>().FirstOrDefault(b => b.Text == "開始本機推算");
+                start = preview is null ? null : All(preview).OfType<Button>().FirstOrDefault(b => b.Text == "播放生物錄製");
             }
             if (preview is null || start is null) throw new Exception("選區原況 did not open");
             preview.Position = Vector2I.Zero;
