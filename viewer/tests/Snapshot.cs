@@ -19,6 +19,7 @@ public partial class Snapshot : Node
             var selection = new AreaSelection("overworld", [new(b[0], b[1]), new(b[2], b[1]), new(b[2], b[3]), new(b[0], b[3])],
                 b.Length == 4, b.Length == 4 ? 0 : b[4], b.Length == 4 ? 0 : b[5]);
             var contents = SavedWorldContents.Read(args[0], selection);
+            VoxelPreview.AutoPlayLife = false;   // stills and checks need the mobs where the save left them
             var preview = new VoxelPreview();
             AddChild(preview);
             preview.OpenSavedContents(contents, args[1]);

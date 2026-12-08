@@ -364,6 +364,18 @@ public partial class VoxelPreview : Window
                     localButton.Disabled = false;
             }
         };
+        // Entering a selection brings everything with it: the mobs start walking without being asked.
+        // A moment later, so that what loading left behind has gone back to the system before the recording is made.
+        if (AutoPlayLife && savedEntities.Count > 0)
+        {
+            var soon = new Godot.Timer { WaitTime = 1, OneShot = true, Autostart = true };
+            AddChild(soon);
+            soon.Timeout += () =>
+            {
+                soon.QueueFree();
+                if (life is null && observationPath is null && !localButton.Disabled) localButton.EmitSignal(BaseButton.SignalName.Pressed);
+            };
+        }
         dialog.FileSelected += path =>
         {
             observationPath = path;
@@ -497,6 +509,8 @@ public partial class VoxelPreview : Window
     private Button? _localButton;
     /// <summary>Length of the mob recording made the first time a selection is played, in seconds of game time.</summary>
     public static int LifeSeconds { get; set; } = 300;
+    /// <summary>Start playing the mob recording as soon as a selection opens (making it first if there is none).</summary>
+    public static bool AutoPlayLife { get; set; } = true;
     /// <summary>Mobs that walk in the recording being played; 0 until one is.</summary>
     public int LifeMovers { get; private set; }
     /// <summary>Villagers that moved in the latest sample shown.</summary>

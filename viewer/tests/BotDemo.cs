@@ -21,6 +21,7 @@ public partial class BotDemo : Node
             var d = args[4].Split(',').Select(int.Parse).ToArray();
             var selection = new AreaSelection("overworld", [new(d[0], d[1]), new(d[2], d[1]), new(d[2], d[3]), new(d[0], d[3])], false, d[4], d[5]);
             var contents = SavedWorldContents.Read(args[0], selection);
+            VoxelPreview.AutoPlayLife = false;   // stills and checks need the mobs where the save left them
             var preview = new VoxelPreview();
             AddChild(preview);
             preview.OpenSavedContents(contents, args[1], args[2].Split(';'));

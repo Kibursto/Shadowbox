@@ -26,6 +26,7 @@ public partial class SavedContentsSmoke : Node
                 Check(contents.Fluids.Any(f => f.Kind == "minecraft:water"), "Fixture water missing");
                 Check(contents.Fluids.Any(f => f.Kind == "minecraft:lava"), "Fixture lava missing");
             }
+            VoxelPreview.AutoPlayLife = false;   // stills and checks need the mobs where the save left them
             var preview = new VoxelPreview();
             AddChild(preview);
             var resources = args.Length > 2 ? args[2] : null;

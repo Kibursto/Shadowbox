@@ -43,6 +43,7 @@ public partial class MemoryProbe : Node
             var contents = await Task.Run(() => SavedWorldContents.Read(args[0], selection));
             GD.Print(Report("world read") + $" seconds={watch.Elapsed.TotalSeconds:0.0} fluids={contents.Fluids.Count} entities={contents.Scene.Entities?.Count}");
             watch.Restart();
+            VoxelPreview.AutoPlayLife = args.Contains("sim");
             var preview = new VoxelPreview();
             AddChild(preview);
             string? machine = args.Skip(4).FirstOrDefault(a => a is not ("sim" or "shot"));
@@ -53,7 +54,6 @@ public partial class MemoryProbe : Node
             GD.Print(Report("scene built") + $" seconds={watch.Elapsed.TotalSeconds:0.0} faces={preview.FaceCount}");
             for (int i = 0; i < 30; i++) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
             GD.Print(Report("30 frames"));
-            if (args.Contains("sim")) preview.StartLocalSimulation();
             if (machine is not null) preview.SwitchMachine(0, true);
             double seconds = double.Parse(args[3], System.Globalization.CultureInfo.InvariantCulture), step = Math.Max(5, seconds / 6);
             // Wall-clock time: under software rendering frames are slow and scene timers fall behind.
