@@ -355,9 +355,11 @@ public partial class VoxelPreview : Window
             {
                 var (recording, path) = await Task.Run(() =>
                 {
-                    // Chosen by hand; else the copy kept from last time; else one beside the world or the program.
+                    // Chosen by hand; else the newest of the copy kept from last time and those beside the world or
+                    // the program (a newer take placed there replaces the kept copy); the kept copy wins a tie.
                     var paths = chosen is not null ? [chosen] : new[] { lifePath }.Where(System.IO.File.Exists)
-                        .Concat(LifeRecording.Candidates(contents.Scene.Report.WorldPath, System.IO.Path.GetDirectoryName(OS.GetExecutablePath()) ?? "."));
+                        .Concat(LifeRecording.Candidates(contents.Scene.Report.WorldPath, System.IO.Path.GetDirectoryName(OS.GetExecutablePath()) ?? "."))
+                        .OrderByDescending(System.IO.File.GetLastWriteTimeUtc).ToArray();
                     foreach (var candidate in paths)
                     {
                         try
