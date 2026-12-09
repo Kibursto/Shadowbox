@@ -114,8 +114,8 @@ public partial class VoxelPreview : Window
             foreach (var look in looks.Values.Append(defaultLook).Distinct())
                 villagerSkins[look] = VillagerModel.Skin(look, id => TryTexture(assets, id)?.Pixels);
             // Every texture a mob model may need: the saved looks plus each type's plain look for mobs the server adds.
-            foreach (var look in mobLooks.Values.Concat(MobModels.Ids.Select(id => MobModels.Look(id, null))).Distinct())
-                foreach (var texture in look.Split('|').Take(2).Where(t => t.Length > 0))
+            foreach (var look in mobLooks.Values.Concat(MobModels.Ids.Concat(ThingModels.Ids).Select(id => MobModels.Look(id, null))).Distinct())
+                foreach (var texture in MobModels.Textures(look))
                     if (!mobTextures.ContainsKey(texture)) mobTextures[texture] = TryTexture(assets, texture)?.Texture;
             foreach (var entity in scene.BlockEntities ?? [])
                 if (contents.Terrain.Block((int)entity.X, (int)entity.Y, (int)entity.Z) is { } state &&
@@ -168,7 +168,7 @@ public partial class VoxelPreview : Window
         var actors = new ObservedActors();
         actors.Configure(x, z, id => looks.GetValueOrDefault(id, defaultLook),
             look => villagerSkins.GetValueOrDefault(look) ?? villagerSkins.GetValueOrDefault(defaultLook),
-            (type, id) => mobLooks.TryGetValue(id, out var look) ? look : MobModels.Look(type, null),
+            (type, id, kind) => mobLooks.TryGetValue(id, out var look) ? look : MobModels.Look(type, null, kind),
             texture => mobTextures.GetValueOrDefault(texture));
         _liveActors = actors;
         OpenMesh(mesh, "選區原況 · 原世界唯讀", notes + " · 存檔液位估算", extra, contentsRoot: overlay);
@@ -371,6 +371,21 @@ public partial class VoxelPreview : Window
                     }
                     return ((LifeRecording?)null, (string?)null);
                 });
+                if (recording is not null && resources is not null)
+                {
+                    // Items dropped and blocks falling while the server ran are not in the save: load their textures now.
+                    var wanted = recording.Kinds().SelectMany(k => MobModels.Textures(MobModels.Look(k.Id, null, k.Kind)))
+                        .Where(t => !mobTextures.ContainsKey(t)).Distinct().ToArray();
+                    if (wanted.Length > 0)
+                    {
+                        var loaded = await Task.Run(() =>
+                        {
+                            using var assets = new MinecraftAssets(resources, overlays);
+                            return wanted.Select(t => (t, TryTexture(assets, t)?.Texture)).ToArray();
+                        });
+                        foreach (var (t, texture) in loaded) mobTextures[t] = texture;
+                    }
+                }
                 if (!IsInstanceValid(this) || IsQueuedForDeletion() || selected != connection) return;
                 if (recording is null)
                 {

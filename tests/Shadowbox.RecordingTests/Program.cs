@@ -23,7 +23,7 @@ var lines = new List<string>
     // Sample 0: everything. A cow, a stone statue (armor stand), one entity outside the selection, two water cells.
     $$"""{"t":1000,"e":[["{{cow}}","minecraft:cow",5.5,64,5.5,0,0,0.9,1.4],["{{stone}}","minecraft:armor_stand",8.5,64,8.5,90,0,0.5,1.975],["{{wanderer}}","minecraft:pig",25.5,64,5.5,0,0,0.9,0.9]],"f":[[3,64,3,"minecraft:water",0.8888889,8,true,0,0,0],[4,64,3,"minecraft:flowing_water",0.7777778,7,false,1,0,0]]}""",
     // Sample 1: the cow walks, an item drops, the flowing cell spreads further.
-    $$"""{"t":1005,"e":[["{{cow}}","minecraft:cow",6.0,64,5.5,-90,0,0.9,1.4],["{{item}}","minecraft:item",9.5,64.2,9.5,0,0,0.25,0.25]],"f":[[5,64,3,"minecraft:flowing_water",0.6666667,6,false,1,0,0]]}""",
+    $$"""{"t":1005,"e":[["{{cow}}","minecraft:cow",6.0,64,5.5,-90,0,0.9,1.4],["{{item}}","minecraft:item",9.5,64.2,9.5,0,0,0.25,0.25,0,"minecraft:bone"]],"f":[[5,64,3,"minecraft:flowing_water",0.6666667,6,false,1,0,0]]}""",
     // Sample 2: the item is picked up, the pig walks into the selection, the far cell dries.
     $$"""{"t":1010,"g":["{{item}}"],"e":[["{{cow}}","minecraft:cow",6.5,64,5.5,-90,0,0.9,1.4],["{{wanderer}}","minecraft:pig",19.5,64,5.5,90,0,0.9,0.9]],"fg":[[5,64,3]]}""",
     // Sample 3: nothing changes. Then a cut-off line, as when the recorder is stopped mid-write.
@@ -37,6 +37,8 @@ using (var writer = new StreamWriter(zip))
     foreach (var line in lines) writer.WriteLine(line);
 
 var r = LifeRecording.Read(path, selection);
+Check(r.Kinds().SequenceEqual([("minecraft:item", "minecraft:bone")]) && r.Sample(1).Single(e => e.Id == "minecraft:item").Kind == "minecraft:bone",
+    "what an item entity carries is read");
 Check(r.Steps == 4 && r.SampleTicks == 5 && r.StartTick == 1000 && r.Observers == 4, $"header and samples read ({r.Steps} samples)");
 Check(r.ActorCount == 4 && r.MoverCount == 3, $"armor stand is fixed; cow, item and pig move or come and go ({r.ActorCount} actors, {r.MoverCount} movers)");
 Check(r.Fluids.Count == 2 && r.Fluids.Any(f => f.Block.X == 4 && f.Kind == "minecraft:water" && f.Level == 1 && Math.Abs(f.Height - .7777778) < 1e-6),

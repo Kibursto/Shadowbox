@@ -346,6 +346,24 @@ internal static class MobModels
         P(0, 0, 0, Motion.Rigid, b => b.Cube(I, -4, 16, -4, 8, 8, 8, 0, 0), 1),
     ]);
 
+    // ArmorStandModel: the wooden poles, shoulder and hip bars and the base plate.
+    private static readonly Model ArmorStand = new(1.975f,
+    [
+        P(0, 1, 0, Motion.Head, b => b.Cube(I, -1, -7, -1, 2, 7, 2, 0, 0)),
+        P(0, 0, 0, Motion.Rigid, b =>
+        {
+            b.Cube(I, -6, 0, -1.5f, 12, 3, 3, 0, 26);
+            b.Cube(I, -3, 3, -1, 2, 7, 2, 16, 0);
+            b.Cube(I, 1, 3, -1, 2, 7, 2, 48, 16);
+            b.Cube(I, -4, 10, -1, 8, 2, 2, 0, 48);
+        }),
+        P(-5, 2, 0, Motion.Rigid, b => b.Cube(I, -2, -2, -1, 2, 12, 2, 24, 0)),
+        P(5, 2, 0, Motion.Rigid, b => b.Cube(I, 0, -2, -1, 2, 12, 2, 32, 16, mirror: true)),
+        P(-1.9f, 12, 0, Motion.Rigid, b => b.Cube(I, -1, 0, -1, 2, 11, 2, 8, 0)),
+        P(1.9f, 12, 0, Motion.Rigid, b => b.Cube(I, -1, 0, -1, 2, 11, 2, 40, 16, mirror: true)),
+        P(0, 12, 0, Motion.Rigid, b => b.Cube(I, -6, 11, -6, 12, 1, 12, 0, 32)),
+    ]);
+
     private static readonly Model Zombie = new(1.95f, Biped(true, 4, true));
     private static readonly Model Husk = new(1.95f, Biped(true, 4, true));
     private static readonly Model Player = new(1.8f, Biped(false, 4, true));
@@ -362,7 +380,7 @@ internal static class MobModels
         "minecraft:zombie_villager", "minecraft:witch", "minecraft:horse", "minecraft:donkey", "minecraft:mule",
         "minecraft:skeleton_horse", "minecraft:zombie_horse", "minecraft:wolf", "minecraft:cat", "minecraft:ocelot",
         "minecraft:llama", "minecraft:trader_llama", "minecraft:bat", "minecraft:salmon", "minecraft:axolotl",
-        "minecraft:parrot", "minecraft:slime"
+        "minecraft:parrot", "minecraft:slime", "minecraft:armor_stand"
     ];
 
     /// <summary>The model for an entity type, or null to keep it a simple box.</summary>
@@ -392,6 +410,7 @@ internal static class MobModels
         "minecraft:axolotl" => Axolotl,
         "minecraft:parrot" => Parrot,
         "minecraft:slime" => Slime,
+        "minecraft:armor_stand" => ArmorStand,
         _ => null
     };
 
@@ -403,6 +422,9 @@ internal static class MobModels
         _ => null
     };
 
+    /// <summary>Every texture id an appearance key names.</summary>
+    public static IEnumerable<string> Textures(string look) => look.Split('|').Where(t => t.Contains('/'));
+
     private static readonly string[] Dyes =
         ["f9fffe", "f9801d", "c74ebd", "3ab3da", "fed83d", "80c71f", "f38baa", "474f52", "9d9d97", "169c9c", "8932b8",
          "3c44aa", "835432", "5e7c16", "b02e26", "1d1d21"];
@@ -411,8 +433,9 @@ internal static class MobModels
     /// Appearance key "texture|second texture|tint" for an entity: the variant (pig, cow, chicken), mooshroom type
     /// and wool colour come from the save when the entity is a saved one, otherwise the plain look.
     /// </summary>
-    public static string Look(string id, SceneEntity? saved)
+    public static string Look(string id, SceneEntity? saved, string? kind = null)
     {
+        if (ThingModels.Handles(id)) return ThingModels.Look(id, saved, kind);
         string Variant(string fallback) =>
             (saved?.Data["variant"]?.GetValue<string>() ?? fallback).Replace("minecraft:", "");
         string name = id.Replace("minecraft:", "");
@@ -448,6 +471,7 @@ internal static class MobModels
             "minecraft:axolotl" => $"minecraft:entity/axolotl/axolotl_{Pick("Variant", ["lucy", "wild", "gold", "cyan", "blue"])}||",
             "minecraft:parrot" => $"minecraft:entity/parrot/parrot_{Pick("Variant", ["red_blue", "blue", "green", "yellow_blue", "grey"])}||",
             "minecraft:slime" => "minecraft:entity/slime/slime|minecraft:entity/slime/slime|ffffff99",
+            "minecraft:armor_stand" => "minecraft:entity/armorstand/wood||",
             _ => VillagerLike(id) is { } texture ? texture + "||" : ""
         };
     }

@@ -17,6 +17,9 @@ internal sealed class EntityMeshBuilder(int textureWidth, int textureHeight)
     /// <summary>Renderer transform applied after the part pose, in blocks (model pixels are divided by 16 first).</summary>
     public Transform3D Base = Transform3D.Identity;
 
+    /// <summary>Applied after <see cref="Base"/>, for models placed inside another (a minecart's chest).</summary>
+    public Transform3D Outer = Transform3D.Identity;
+
     public bool IsEmpty => _vertices.Count == 0;
 
     /// <summary>Part pose: offset in model pixels and rotation in radians, applied as Z·Y·X like <c>PartPose</c>.</summary>
@@ -29,7 +32,7 @@ internal sealed class EntityMeshBuilder(int textureWidth, int textureHeight)
         float x0 = x - inflate, y0 = y - inflate, z0 = z - inflate;
         float x1 = x + w + inflate, y1 = y + h + inflate, z1 = z + d + inflate;
         if (mirror) (x0, x1) = (x1, x0);
-        Vector3 V(float px, float py, float pz) => Base * (pose * new Vector3(px, py, pz) / 16f);
+        Vector3 V(float px, float py, float pz) => Outer * (Base * (pose * new Vector3(px, py, pz) / 16f));
         Vector3 v0 = V(x0, y0, z0), v1 = V(x1, y0, z0), v2 = V(x1, y1, z0), v3 = V(x0, y1, z0);
         Vector3 v4 = V(x0, y0, z1), v5 = V(x1, y0, z1), v6 = V(x1, y1, z1), v7 = V(x0, y1, z1);
         float f4 = u, f5 = u + d, f6 = u + d + w, f7 = u + d + w + w, f8 = u + d + w + d, f9 = u + d + w + d + w;
@@ -56,15 +59,22 @@ internal sealed class EntityMeshBuilder(int textureWidth, int textureHeight)
 
     public ArrayMesh Commit(Material material)
     {
+        var mesh = new ArrayMesh();
+        CommitInto(mesh, material);
+        return mesh;
+    }
+
+    /// <summary>Adds the cubes as one more surface of <paramref name="mesh"/> (nothing when there are none).</summary>
+    public void CommitInto(ArrayMesh mesh, Material material)
+    {
+        if (_vertices.Count == 0) return;
         var arrays = new Godot.Collections.Array();
         arrays.Resize((int)Mesh.ArrayType.Max);
         arrays[(int)Mesh.ArrayType.Vertex] = _vertices.ToArray();
         arrays[(int)Mesh.ArrayType.TexUV] = _uv.ToArray();
         arrays[(int)Mesh.ArrayType.Normal] = _normals.ToArray();
-        var mesh = new ArrayMesh();
         mesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, arrays);
-        mesh.SurfaceSetMaterial(0, material);
-        return mesh;
+        mesh.SurfaceSetMaterial(mesh.GetSurfaceCount() - 1, material);
     }
 
     /// <summary>Unshaded, alpha-cut, double-sided material matching the block meshes' flat lighting.</summary>

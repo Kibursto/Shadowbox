@@ -62,6 +62,7 @@ final class ServerRecorder {
     private static Path partial;
     private static final List<ObserverPlayer> observers = new ArrayList<>();
     private static final Map<UUID, double[]> lastEntities = new HashMap<>();
+    private static final Map<UUID, String> lastKinds = new HashMap<>();
     private static Long2ObjectOpenHashMap<FluidState> lastFluids = new Long2ObjectOpenHashMap<>();
     private static ObserverPlayer walker;
     private static double walkCentreX, walkCentreZ, walkAngle;
@@ -205,6 +206,20 @@ final class ServerRecorder {
             + settings.sampleTicks() + " ticks, into " + world.resolve(FILE));
     }
 
+    /** What an entity carries or shows, which its type alone does not say: an item, a block, an orb's value. */
+    private static String kind(Entity entity) {
+        if (entity instanceof net.minecraft.world.entity.item.ItemEntity item)
+            return BuiltInRegistries.ITEM.getKey(item.getItem().getItem()).toString();
+        if (entity instanceof net.minecraft.world.entity.decoration.ItemFrame frame)
+            return BuiltInRegistries.ITEM.getKey(frame.getItem().getItem()).toString();
+        if (entity instanceof net.minecraft.world.entity.item.FallingBlockEntity falling)
+            return BuiltInRegistries.BLOCK.getKey(falling.getBlockState().getBlock()).toString();
+        if (entity instanceof net.minecraft.world.entity.vehicle.AbstractMinecart cart)
+            return BuiltInRegistries.BLOCK.getKey(cart.getDisplayBlockState().getBlock()).toString();
+        if (entity instanceof net.minecraft.world.entity.ExperienceOrb orb) return Integer.toString(orb.getValue());
+        return null;
+    }
+
     private static void sample(ServerLevel level, List<ChunkPos> chunks, Area area) throws IOException {
         var line = new StringBuilder(4096).append("{\"t\":").append(level.getGameTime());
         // Entities: those that appeared or changed since the last sample, then those that went away.
@@ -222,10 +237,13 @@ final class ServerRecorder {
             if (walker != null && entity instanceof Mob mob && mob.getTarget() == walker)
                 targets.append(targets.isEmpty() ? "" : ",").append('"').append(entity.getStringUUID()).append('"');
             var before = lastEntities.put(entity.getUUID(), now);
-            if (before != null && java.util.Arrays.equals(before, now)) continue;
+            String kind = kind(entity);
+            var kindBefore = kind == null ? lastKinds.remove(entity.getUUID()) : lastKinds.put(entity.getUUID(), kind);
+            if (before != null && java.util.Arrays.equals(before, now) && java.util.Objects.equals(kindBefore, kind)) continue;
             changed.append(changed.isEmpty() ? "" : ",").append("[\"").append(entity.getStringUUID()).append("\",\"")
                 .append(entity == walker ? "minecraft:player" : BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()).toString()).append('"');
             for (double v : now) changed.append(',').append(number(v));
+            if (kind != null) changed.append(",\"").append(kind).append('"');
             changed.append(']');
         }
         var gone = new StringBuilder();
@@ -233,6 +251,7 @@ final class ServerRecorder {
             var uuid = it.next();
             if (seen.contains(uuid)) continue;
             it.remove();
+            lastKinds.remove(uuid);
             gone.append(gone.isEmpty() ? "" : ",").append('"').append(uuid).append('"');
         }
         if (!changed.isEmpty()) line.append(",\"e\":[").append(changed).append(']');

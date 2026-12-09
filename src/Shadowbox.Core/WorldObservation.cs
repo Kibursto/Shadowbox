@@ -5,7 +5,7 @@ namespace Shadowbox.Core;
 
 /// <param name="HeadYaw">Where the head faces (degrees, like <paramref name="Yaw"/>); NaN when not recorded.</param>
 public sealed record ObservedEntity(string Id, string Uuid, double X, double Y, double Z, float Yaw, float Pitch,
-    float Width, float Height, float HeadYaw = float.NaN);
+    float Width, float Height, float HeadYaw = float.NaN, string? Kind = null);
 public sealed record ObservedBlockEntity(string Id, int X, int Y, int Z, string State);
 public sealed record ObservedFluid(string Id, int X, int Y, int Z, double Height, int Amount, bool Source, double[]? Flow);
 

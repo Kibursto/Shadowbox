@@ -88,6 +88,10 @@ public sealed class LifeRecording
 
     private bool Backward(long step) => step % (2 * (Steps - 1)) >= Steps;
 
+    /// <summary>Each (entity type, kind) pair in the recording: the items, blocks and orb values its entities carry.</summary>
+    public IEnumerable<(string Id, string Kind)> Kinds() =>
+        _actors.Where(a => a.Kind is not null).Select(a => (a.Id, a.Kind!)).Distinct();
+
     /// <summary>Every entity present at a playback step.</summary>
     public ObservedEntity[] Sample(long step)
     {
@@ -221,7 +225,7 @@ public sealed class LifeRecording
                 string id = SavedActors.FromText(text) ?? text;
                 current[id] = new ObservedEntity(e[1]!.GetValue<string>(), id, e[2]!.GetValue<double>(), e[3]!.GetValue<double>(),
                     e[4]!.GetValue<double>(), e[5]!.GetValue<float>(), e[6]!.GetValue<float>(), e[7]!.GetValue<float>(), e[8]!.GetValue<float>(),
-                    e.Count > 9 ? e[9]!.GetValue<float>() : float.NaN);
+                    e.Count > 9 ? e[9]!.GetValue<float>() : float.NaN, e.Count > 10 ? e[10]!.GetValue<string>() : null);
             }
             foreach (var (id, e) in current)
             {

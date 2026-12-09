@@ -46,7 +46,7 @@ public partial class MemoryProbe : Node
             VoxelPreview.AutoPlayLife = args.Contains("sim");   // "sim": load and play the server recording, if there is one
             var preview = new VoxelPreview();
             AddChild(preview);
-            string? machine = args.Skip(4).FirstOrDefault(a => a is not ("sim" or "shot" or "away"));
+            string? machine = args.Skip(4).FirstOrDefault(a => a is not ("sim" or "shot" or "away") && !a.StartsWith("look="));
             preview.OpenSavedContents(contents, args[1] == "-" ? null : args[1], null, machine is null ? null : [machine]);
             contents = null!;
             preview.Position = Vector2I.Zero;
@@ -97,6 +97,15 @@ public partial class MemoryProbe : Node
                 preview.View(new Vector3(150, 75, 110), .7f, .5f, 60);
                 for (int i = 0; i < 4; i++) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
                 preview.GetTexture().GetImage().SavePng(Path.Combine(Path.GetTempPath(), "shadowbox-probe-near.png"));
+            }
+            // "look=x,y,z,yaw,pitch,distance,name": a still of that spot (selection-relative x/z) as /tmp/shadowbox-<name>.png.
+            foreach (var look in args.Where(a => a.StartsWith("look=")))
+            {
+                var v = look[5..].Split(',');
+                float F(int i) => float.Parse(v[i], System.Globalization.CultureInfo.InvariantCulture);
+                preview.View(new Vector3(F(0), F(1), F(2)), F(3), F(4), F(5));
+                for (int i = 0; i < 6; i++) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                preview.GetTexture().GetImage().SavePng(Path.Combine(Path.GetTempPath(), $"shadowbox-{v[6]}.png"));
             }
             GetTree().Quit();
         }

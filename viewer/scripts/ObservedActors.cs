@@ -23,6 +23,7 @@ internal partial class ObservedActors : Node3D
         public readonly bool Villager;
         private readonly bool _villagerShape;
         private readonly MobModels.Model? _model;
+        private readonly bool _thing;
         private readonly Vector3 _size;
         private readonly MultiMesh[] _parts;
 
@@ -49,6 +50,11 @@ internal partial class ObservedActors : Node3D
             {
                 _villagerShape = true;
                 meshes = VillagerModel.Parts(EntityMeshBuilder.Skin(Layer(0), new Color("6e8f5e")));
+            }
+            else if (ThingModels.Build(id, look, texture) is { } thing)
+            {
+                _thing = true;
+                meshes = [thing];
             }
             else if (_model is not null)
                 meshes = MobModels.Build(_model, Layer(0), Layer(1), layers.Length > 2 && layers[2].Length > 0 ? new Color(layers[2]) : Colors.White);
@@ -96,6 +102,12 @@ internal partial class ObservedActors : Node3D
                         _parts[leg + 1].SetInstanceTransform(i, new(foot, pivot));
                     }
                 }
+                else if (_thing)
+                {
+                    // Item frames on floors and ceilings are tipped up or down by their pitch.
+                    var tip = new Basis(Vector3.Right, -Mathf.DegToRad(sample.Pitch));
+                    _parts[0].SetInstanceTransform(i, new(basis * tip, actor.Position));
+                }
                 else if (_model is not null)
                 {
                     var shape = basis.ScaledLocal(Vector3.One * Math.Clamp(height / _model.Height, .2f, 4f));
@@ -126,7 +138,7 @@ internal partial class ObservedActors : Node3D
     private int _originX, _originZ;
     private Func<string, string> _appearance = _ => "";
     private Func<string, Texture2D?> _villagerSkin = _ => null;
-    private Func<string, string, string> _look = (_, _) => "";
+    private Func<string, string, string?, string> _look = (_, _, _) => "";
     private Func<string, Texture2D?> _texture = _ => null;
     private float _elapsed, _duration;
     private long? _tick;
@@ -138,12 +150,12 @@ internal partial class ObservedActors : Node3D
 
     /// <param name="appearance">Villager appearance key for an actor id (biome type, profession, level).</param>
     /// <param name="villagerSkin">Composited skin for an appearance key.</param>
-    /// <param name="look">Mob appearance key (<see cref="MobModels.Look"/>) for an entity type and actor id.</param>
+    /// <param name="look">Appearance key (<see cref="MobModels.Look"/>) for an entity type, actor id and what it carries.</param>
     /// <param name="texture">Entity texture from the client JAR by texture id, e.g. "minecraft:entity/pig/temperate_pig".</param>
     public void Configure(int originX, int originZ, Func<string, string> appearance, Func<string, Texture2D?> villagerSkin,
-        Func<string, string, string>? look = null, Func<string, Texture2D?>? texture = null)
+        Func<string, string, string?, string>? look = null, Func<string, Texture2D?>? texture = null)
     {
-        _look = look ?? ((_, _) => "");
+        _look = look ?? ((_, _, _) => "");
         _texture = texture ?? (_ => null);
         _originX = originX;
         _originZ = originZ;
@@ -198,7 +210,7 @@ internal partial class ObservedActors : Node3D
             actor.StartYaw = actor.Start == position ? yaw : actor.Yaw;
             actor.EndYaw = yaw;
             actor.Moving = moved;
-            string look = sample.Id == "minecraft:villager" ? _appearance(sample.Uuid) : _look(sample.Id, sample.Uuid);
+            string look = sample.Id == "minecraft:villager" ? _appearance(sample.Uuid) : _look(sample.Id, sample.Uuid, sample.Kind);
             string key = sample.Id + "|" + look;
             if (!_batches.TryGetValue(key, out var batch))
                 _batches.Add(key, batch = new Batch(sample.Id, look, this,
