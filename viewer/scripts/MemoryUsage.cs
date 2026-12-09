@@ -26,7 +26,7 @@ public readonly record struct MemorySample(double Total, double Managed, double 
     public string Summary => $"記憶體 {Total:N0} MB";
     public string Details =>
         $"整個程式佔用的實體記憶體：{Total:N0} MB（目標低於 {TargetMegabytes:N0} MB）\n" +
-        $"・.NET 資料（世界、推算）：使用中 {Managed:N0} MB，向系統保留 {ManagedReserved:N0} MB\n" +
+        $"・.NET 資料（世界、錄製）：使用中 {Managed:N0} MB，向系統保留 {ManagedReserved:N0} MB\n" +
         $"・Godot 引擎：{Engine:N0} MB\n" +
         $"・網格：{Meshes:N0} MB\n" +
         $"・貼圖：{Textures:N0} MB\n" +

@@ -293,7 +293,7 @@ public partial class VoxelPreview : Window
         long lifeStep = 0;
         Dictionary<(int X, int Y, int Z), SavedFluid>? liveFluids = null;
         bool fluidsDirty = false;
-        ulong fluidsDrawn = 0;
+        ulong fluidsDrawn = 0, trimmed = 0;
         string lifeFolder = System.IO.Path.Combine(OS.GetUserDataDir(), "life");
         string lifePath = System.IO.Path.Combine(lifeFolder, LifeRecording.Key(contents) + ".jsonl.gz");
         var machineBoxes = recordings.Select(MachineReplay.Box).ToList();
@@ -403,6 +403,12 @@ public partial class VoxelPreview : Window
                 old.QueueFree();
             }
             visual.AddChild(fresh);
+            // A full liquid mesh (100k+ cells) leaves a lot behind; give it back, but not more than every 10 s.
+            if (fluidsDrawn - trimmed >= 10000 || trimmed == 0)
+            {
+                trimmed = fluidsDrawn;
+                Callable.From(TrimMemory).CallDeferred();
+            }
         }
 
         var load = new Button { Text = "載入伺服器錄製", TooltipText = "選擇 Shadowbox 觀測模組在伺服器上錄下的 " + LifeRecording.FileName };
