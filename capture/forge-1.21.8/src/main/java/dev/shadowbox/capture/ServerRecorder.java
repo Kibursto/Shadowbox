@@ -9,6 +9,10 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.ai.attributes.Attributes;
+import net.minecraft.world.entity.npc.Villager;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.chunk.LevelChunk;
@@ -59,6 +63,9 @@ final class ServerRecorder {
     private static final List<ObserverPlayer> observers = new ArrayList<>();
     private static final Map<UUID, double[]> lastEntities = new HashMap<>();
     private static Long2ObjectOpenHashMap<FluidState> lastFluids = new Long2ObjectOpenHashMap<>();
+    private static ObserverPlayer walker;
+    private static double walkCentreX, walkCentreZ, walkAngle;
+    private static final double WALK_SPEED = 4.317 / 20;   // a player's walking speed, blocks per tick
 
     private ServerRecorder() {}
 
@@ -82,6 +89,7 @@ final class ServerRecorder {
                 begin(level, world, settings);
             }
             case RECORDING -> {
+                if (walker != null) walk(level, settings);
                 if ((level.getGameTime() - startTick) % settings.sampleTicks() != 0) return;
                 sample(level, chunks, area);
                 int percent = samples * 100 / total;
@@ -109,7 +117,7 @@ final class ServerRecorder {
                 double y = Math.min(ground + settings.observerHeight(), level.getMaxY() - 2);
                 var name = "SbxObserver" + n++;
                 var player = new ObserverPlayer(level,
-                    new GameProfile(UUID.nameUUIDFromBytes(("shadowbox-observer-" + name).getBytes(StandardCharsets.UTF_8)), name));
+                    new GameProfile(UUID.nameUUIDFromBytes(("shadowbox-observer-" + name).getBytes(StandardCharsets.UTF_8)), name), false);
                 player.snapTo(px + .5, y, pz + .5, 0, 0);
                 player.setInvisible(true);
                 player.setInvulnerable(true);
@@ -121,10 +129,62 @@ final class ServerRecorder {
             }
     }
 
+    /**
+     * A visible survival player walking a circle round the villagers (or the middle of the area) at walking pace,
+     * so mobs can notice, follow, flee or attack as they would a real player. It cannot die: its health is topped
+     * up every tick, as if it ate and healed instantly, so the walk is never cut short.
+     */
+    private static void placeWalker(ServerLevel level, ServerObservation.Settings settings) {
+        double sx = 0, sz = 0;
+        int villagers = 0;
+        for (Entity entity : level.getAllEntities())
+            if (entity instanceof Villager && ServerObservation.within(entity.blockPosition())) {
+                sx += entity.getX();
+                sz += entity.getZ();
+                villagers++;
+            }
+        if (villagers > 0) { walkCentreX = sx / villagers; walkCentreZ = sz / villagers; }
+        else {
+            walkCentreX = settings.corners().stream().mapToInt(ServerObservation.Point::x).average().orElse(0);
+            walkCentreZ = settings.corners().stream().mapToInt(ServerObservation.Point::z).average().orElse(0);
+        }
+        walker = new ObserverPlayer(level,
+            new GameProfile(UUID.nameUUIDFromBytes("shadowbox-walker".getBytes(StandardCharsets.UTF_8)), "SbxWalker"), true);
+        var health = walker.getAttribute(Attributes.MAX_HEALTH);
+        if (health != null) health.setBaseValue(1024);
+        walker.setHealth(walker.getMaxHealth());
+        walker.setGameMode(GameType.SURVIVAL);
+        walkAngle = 0;
+        moveWalker(level, settings, 0);
+        level.addNewPlayer(walker);
+        System.out.println("[Shadowbox] walker circles (" + Math.round(walkCentreX) + ", " + Math.round(walkCentreZ) + ") at radius "
+            + settings.walkerRadius() + (villagers > 0 ? ", the middle of " + villagers + " villagers" : ""));
+    }
+
+    private static void walk(ServerLevel level, ServerObservation.Settings settings) {
+        walkAngle += WALK_SPEED / settings.walkerRadius();
+        moveWalker(level, settings, walkAngle);
+        level.getChunkSource().move(walker);
+        walker.setHealth(walker.getMaxHealth());
+        if (walker.invulnerableTime > 0) walker.invulnerableTime--;
+    }
+
+    private static void moveWalker(ServerLevel level, ServerObservation.Settings settings, double angle) {
+        double x = walkCentreX + Math.cos(angle) * settings.walkerRadius();
+        double z = walkCentreZ + Math.sin(angle) * settings.walkerRadius();
+        int y = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, (int)Math.floor(x), (int)Math.floor(z));
+        // Facing along the circle (counter-clockwise seen from above): yaw of the direction (-sin, cos).
+        float yaw = (float)Math.toDegrees(Math.atan2(Math.sin(angle), Math.cos(angle)));
+        walker.snapTo(x, y, z, yaw, 0);
+        walker.setYHeadRot(yaw);
+        walker.yBodyRot = yaw;
+    }
+
     private static void begin(ServerLevel level, Path world, ServerObservation.Settings settings) throws IOException {
         partial = world.resolve(FILE + ".part");
         out = new OutputStreamWriter(new GZIPOutputStream(Files.newOutputStream(partial), 1 << 16), StandardCharsets.UTF_8);
         startTick = level.getGameTime();
+        if (settings.walkerRadius() > 0) placeWalker(level, settings);
         total = Math.max(2, settings.recordSeconds() * 20 / settings.sampleTicks() + 1);
         var header = new StringBuilder("{\"format\":\"shadowbox-server-recording\",\"version\":1,\"dimension\":\"")
             .append(settings.dimension()).append("\",\"corners\":[");
@@ -135,6 +195,8 @@ final class ServerRecorder {
         header.append("],\"minY\":").append(settings.minY()).append(",\"maxY\":").append(settings.maxY())
             .append(",\"sampleTicks\":").append(settings.sampleTicks()).append(",\"startTick\":").append(startTick)
             .append(",\"observers\":").append(observers.size()).append(",\"observerHeight\":").append(settings.observerHeight())
+            .append(",\"walker\":").append(walker == null ? "null" : "\"" + walker.getStringUUID() + "\"")
+            .append(",\"walkerRadius\":").append(settings.walkerRadius())
             .append(",\"minecraft\":\"").append(net.minecraft.SharedConstants.getCurrentVersion().name())
             .append("\",\"dayTime\":").append(level.getDayTime()).append("}\n");
         out.write(header.toString());
@@ -148,15 +210,21 @@ final class ServerRecorder {
         // Entities: those that appeared or changed since the last sample, then those that went away.
         var seen = new HashSet<UUID>();
         var changed = new StringBuilder();
+        var targets = new StringBuilder();
         for (Entity entity : level.getAllEntities()) {
-            if (entity instanceof ServerPlayer || !entity.isAlive() || !area.within(entity.blockPosition())) continue;
+            if (entity instanceof ServerPlayer player && !(player instanceof ObserverPlayer o && o.walker)) continue;
+            if (!entity.isAlive() || !area.within(entity.blockPosition())) continue;
             seen.add(entity.getUUID());
-            double[] now = {round(entity.getX()), round(entity.getY()), round(entity.getZ()), round(entity.getYRot()),
-                round(entity.getXRot()), round(entity.getBbWidth()), round(entity.getBbHeight())};
+            // Bodies turn on their own (yBodyRot) and heads look about (yHeadRot): both are what the game draws.
+            float body = entity instanceof LivingEntity living ? living.yBodyRot : entity.getYRot();
+            double[] now = {round(entity.getX()), round(entity.getY()), round(entity.getZ()), round(body),
+                round(entity.getXRot()), round(entity.getBbWidth()), round(entity.getBbHeight()), round(entity.getYHeadRot())};
+            if (walker != null && entity instanceof Mob mob && mob.getTarget() == walker)
+                targets.append(targets.isEmpty() ? "" : ",").append('"').append(entity.getStringUUID()).append('"');
             var before = lastEntities.put(entity.getUUID(), now);
             if (before != null && java.util.Arrays.equals(before, now)) continue;
             changed.append(changed.isEmpty() ? "" : ",").append("[\"").append(entity.getStringUUID()).append("\",\"")
-                .append(BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType())).append('"');
+                .append(entity == walker ? "minecraft:player" : BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()).toString()).append('"');
             for (double v : now) changed.append(',').append(number(v));
             changed.append(']');
         }
@@ -169,6 +237,8 @@ final class ServerRecorder {
         }
         if (!changed.isEmpty()) line.append(",\"e\":[").append(changed).append(']');
         if (!gone.isEmpty()) line.append(",\"g\":[").append(gone).append(']');
+        // Mobs that have the walker as their target this sample (zombies chasing, skeletons aiming…).
+        if (!targets.isEmpty()) line.append(",\"tg\":[").append(targets).append(']');
 
         // Liquids: cells whose liquid changed, and the liquid cells next to them (their height and flow follow).
         var fluids = new Long2ObjectOpenHashMap<FluidState>(Math.max(16, lastFluids.size()));
@@ -243,6 +313,8 @@ final class ServerRecorder {
         Files.move(partial, world.resolve(FILE), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
         for (var player : observers) level.removePlayerImmediately(player, Entity.RemovalReason.DISCARDED);
         observers.clear();
+        if (walker != null) level.removePlayerImmediately(walker, Entity.RemovalReason.DISCARDED);
+        walker = null;
         phase = Phase.DONE;
         System.out.println("[Shadowbox] recording finished: " + samples + " samples, " + world.resolve(FILE));
         if (settings.stopWhenDone()) level.getServer().halt(false);

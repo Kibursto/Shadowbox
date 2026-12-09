@@ -91,6 +91,10 @@ public partial class VoxelPreview : Window
         var looks = savedEntities.Select((entity, index) => (entity, index)).Where(p => p.entity.Id == "minecraft:villager")
             .ToDictionary(p => SavedActors.Id(p.entity, p.index), p => VillagerModel.Key(p.entity));
         const string defaultLook = "plains|none|1";
+        // Other mobs: saved ones keep their variant (pig/cow/chicken), mooshroom type and wool colour.
+        var mobLooks = savedEntities.Select((entity, index) => (entity, index)).Where(p => p.entity.Id != "minecraft:villager")
+            .ToDictionary(p => SavedActors.Id(p.entity, p.index), p => MobModels.Look(p.entity.Id, p.entity));
+        var mobTextures = new Dictionary<string, Texture2D?>();
         var villagerSkins = new Dictionary<string, Texture2D?>();
         var blockTextures = new Dictionary<string, Texture2D>();
         string appearance;
@@ -109,6 +113,10 @@ public partial class VoxelPreview : Window
             else mesh = new ArrayMesh();
             foreach (var look in looks.Values.Append(defaultLook).Distinct())
                 villagerSkins[look] = VillagerModel.Skin(look, id => TryTexture(assets, id)?.Pixels);
+            // Every texture a mob model may need: the saved looks plus each type's plain look for mobs the server adds.
+            foreach (var look in mobLooks.Values.Concat(MobModels.Ids.Select(id => MobModels.Look(id, null))).Distinct())
+                foreach (var texture in look.Split('|').Take(2).Where(t => t.Length > 0))
+                    if (!mobTextures.ContainsKey(texture)) mobTextures[texture] = TryTexture(assets, texture)?.Texture;
             foreach (var entity in scene.BlockEntities ?? [])
                 if (contents.Terrain.Block((int)entity.X, (int)entity.Y, (int)entity.Z) is { } state &&
                     BlockEntityModels.Texture(state) is { } textureId && !blockTextures.ContainsKey(textureId) &&
@@ -159,7 +167,9 @@ public partial class VoxelPreview : Window
         overlay.AddChild(visual);
         var actors = new ObservedActors();
         actors.Configure(x, z, id => looks.GetValueOrDefault(id, defaultLook),
-            look => villagerSkins.GetValueOrDefault(look) ?? villagerSkins.GetValueOrDefault(defaultLook));
+            look => villagerSkins.GetValueOrDefault(look) ?? villagerSkins.GetValueOrDefault(defaultLook),
+            (type, id) => mobLooks.TryGetValue(id, out var look) ? look : MobModels.Look(type, null),
+            texture => mobTextures.GetValueOrDefault(texture));
         _liveActors = actors;
         OpenMesh(mesh, "選區原況 · 原世界唯讀", notes + " · 存檔液位估算", extra, contentsRoot: overlay);
         overlay.AddChild(actors);
@@ -301,11 +311,18 @@ public partial class VoxelPreview : Window
             bx >= m.Min.X && bx < m.Max.X + 1 && by >= m.Min.Y && by < m.Max.Y + 1 && bz >= m.Min.Z && bz < m.Max.Z + 1);
         string noRecording = DescribeContents(contents) + "\n這個選區還沒有伺服器錄製：生物和液體照存檔原狀靜止顯示。" +
             "用 Shadowbox 觀測模組在伺服器上錄製後，按「載入伺服器錄製」。";
+        // Looking away from everything that moves pauses playback; after a while the recording itself is let go.
+        float[][]? movingBounds = null;
+        string? loadedFrom = null;
+        bool userPaused = false, autoPaused = false, released = false, reloading = false;
+        ulong unseenSince = 0;
         localButton.Pressed += () =>
         {
+            if (released) { userPaused = false; Reload(); return; }
             if (life is null) return;
             if (timer.IsStopped())
             {
+                userPaused = autoPaused = false;
                 timer.Start();
                 localButton.Text = "暫停伺服器錄製";
                 actors.SetPaused(false);
@@ -314,6 +331,7 @@ public partial class VoxelPreview : Window
             else
             {
                 timer.Stop();
+                userPaused = true;
                 localButton.Text = "繼續伺服器錄製";
                 actors.SetPaused(true);
                 _previewNotes.Text = notes + " · 伺服器錄製已暫停";
@@ -367,6 +385,10 @@ public partial class VoxelPreview : Window
                     catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
                 life = recording;
                 lifeStep = 0;
+                movingBounds = recording.MovingBounds();
+                loadedFrom = System.IO.File.Exists(lifePath) ? lifePath : path;
+                userPaused = autoPaused = released = false;
+                LifeState = "playing";
                 LifeMovers = recording.MoverCount;
                 liveFluids = recording.Fluids.Where(f => !InMachine(f.Block.X, f.Block.Y, f.Block.Z))
                     .ToDictionary(f => (f.Block.X, f.Block.Y, f.Block.Z));
@@ -385,6 +407,98 @@ public partial class VoxelPreview : Window
                     labels.Text = "無法讀取伺服器錄製：" + ex.Message;
             }
         }
+
+        bool MovingInView()
+        {
+            if (movingBounds is null || _camera is null) return false;
+            var planes = _camera.GetFrustum();
+            var eye = _camera.GlobalPosition;
+            // Beyond this distance a one-block mob is under about 1.5 pixels tall: too small to make out.
+            float far = GetViewport().GetVisibleRect().Size.Y / (2 * Mathf.Tan(Mathf.DegToRad(_camera.Fov) / 2) * 1.5f);
+            foreach (var b in movingBounds)
+            {
+                var min = new Vector3(b[0] - x, b[1], b[2] - z);
+                var max = new Vector3(b[3] - x, b[4], b[5] - z);
+                if (eye.Clamp(min, max).DistanceTo(eye) > far) continue;
+                bool inside = true;
+                foreach (var plane in planes)
+                {
+                    // The box corner furthest inside this plane; if even that is outside, so is the box.
+                    var corner = new Vector3(plane.Normal.X > 0 ? min.X : max.X, plane.Normal.Y > 0 ? min.Y : max.Y, plane.Normal.Z > 0 ? min.Z : max.Z);
+                    if (plane.IsPointOver(corner)) { inside = false; break; }
+                }
+                if (inside) return true;
+            }
+            return false;
+        }
+
+        void Resume()
+        {
+            autoPaused = false;
+            if (life is null || userPaused) return;
+            LifeState = "playing";
+            timer.Start();
+            actors.SetPaused(false);
+            localButton.Text = "暫停伺服器錄製";
+            _previewNotes.Text = notes + " · 播放伺服器錄製";
+        }
+
+        async void Reload()
+        {
+            if (reloading || loadedFrom is null) return;
+            reloading = true;
+            int selected = connection;
+            labels.Text = "鏡頭對回會動的東西：正在重新讀取伺服器錄製…";
+            try
+            {
+                var recording = await Task.Run(() => LifeRecording.Read(loadedFrom, selection));
+                if (!IsInstanceValid(this) || IsQueuedForDeletion() || selected != connection) return;
+                life = recording;
+                released = false;
+                Resume();
+                Callable.From(TrimMemory).CallDeferred();   // reading leaves a few hundred MB of garbage
+            }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
+            {
+                if (IsInstanceValid(this)) labels.Text = "無法重新讀取伺服器錄製：" + ex.Message;
+            }
+            finally { reloading = false; }
+        }
+
+        var sight = new Godot.Timer { WaitTime = 1, Autostart = true };
+        AddChild(sight);
+        sight.Timeout += () =>
+        {
+            if (movingBounds is null || observationPath is not null || userPaused) return;
+            ulong now = Time.GetTicksMsec();
+            if (MovingInView())
+            {
+                unseenSince = 0;
+                if (released) Reload();
+                else if (autoPaused) Resume();
+                return;
+            }
+            if (life is not null && !timer.IsStopped())
+            {
+                timer.Stop();
+                actors.SetPaused(true);
+                autoPaused = true;
+                LifeState = "paused";
+                unseenSince = now;
+                localButton.Text = "繼續伺服器錄製";
+                _previewNotes.Text = notes + " · 鏡頭沒有對著會動的東西，播放已暫停";
+            }
+            if (autoPaused && life is { } held && !released && now - unseenSince >= ReleaseAfterSeconds * 1000)
+            {
+                long bytes = held.TrackBytes;
+                life = null;
+                released = true;
+                LifeState = "released";
+                Callable.From(TrimMemory).CallDeferred();
+                labels.Text = DescribeContents(contents) + $"\n鏡頭沒有對著會動的東西：播放已暫停，已釋放錄製資料（約 {bytes / 1048576.0:0} MB）。" +
+                    "鏡頭對回生物或液體時會自動接著播。";
+            }
+        };
 
         void DrawFluids()
         {
@@ -574,6 +688,10 @@ public partial class VoxelPreview : Window
     /// <summary>The memory readout at the right of the weather row.</summary>
     public MemoryMeter Memory { get; private set; } = null!;
     private Button? _localButton;
+    /// <summary>Seconds of looking away from everything that moves before the recording is let go (playback pauses at once).</summary>
+    public static double ReleaseAfterSeconds { get; set; } = 10;
+    /// <summary>"none", "playing", "paused" (looked away) or "released" (recording let go).</summary>
+    public string LifeState { get; private set; } = "none";
     /// <summary>Look for this selection's server recording as soon as it opens, and play it if there is one.</summary>
     public static bool AutoPlayLife { get; set; } = true;
     /// <summary>Mobs that walk in the recording being played; 0 until one is.</summary>

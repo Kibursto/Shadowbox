@@ -18,7 +18,7 @@ public readonly record struct FluidChange((int X, int Y, int Z) Cell, SavedFluid
 /// <remarks>
 /// File: gzip'd JSON lines. Line 1 is the header
 /// <c>{"format":"shadowbox-server-recording","version":1,"dimension","corners","minY","maxY","sampleTicks","startTick",…}</c>;
-/// every further line is one sample <c>{"t":tick,"e":[[uuid,id,x,y,z,yaw,pitch,width,height],…],"g":[uuid,…],
+/// every further line is one sample <c>{"t":tick,"e":[[uuid,id,x,y,z,yaw,pitch,width,height(,headYaw)],…],"g":[uuid,…],
 /// "f":[[x,y,z,id,height,amount,source,fx,fy,fz],…],"fg":[[x,y,z],…]}</c> holding what appeared or changed since
 /// the previous sample ("e", "f") and what went away ("g", "fg"). The first sample holds everything.
 /// </remarks>
@@ -30,7 +30,8 @@ public sealed class LifeRecording
     private readonly ObservedEntity[] _actors;  // every entity seen, as first seen
     private readonly int[] _fixed;              // present in every sample and never moved
     private readonly int[] _movers;             // the rest, with a track each
-    private readonly float[][] _tracks;         // per mover: x, y, z, yaw per sample; x = NaN while absent
+    private readonly float[][] _tracks;         // per mover: x, y, z, yaw, head yaw per sample; x = NaN while absent
+    private const int Stride = 5;
     private readonly FluidChange[][] _fluidSteps; // [i] = changes from sample i-1 to sample i ([0] empty)
 
     public int SampleTicks { get; }
@@ -45,6 +46,29 @@ public sealed class LifeRecording
     public int FluidChangeCount => _fluidSteps.Sum(s => s.Length);
     /// <summary>Observer players the recorder placed so that the area ran as if someone were there (0 = none).</summary>
     public int Observers { get; }
+    /// <summary>
+    /// Boxes (min x, y, z, max x, y, z) round everything that moves: each moving entity's whole path, plus one box
+    /// round all changing liquid cells. Small enough to keep when the recording itself is let go.
+    /// </summary>
+    public float[][] MovingBounds()
+    {
+        var boxes = new List<float[]>();
+        foreach (var t in _tracks)
+        {
+            float[] b = [float.MaxValue, float.MaxValue, float.MaxValue, float.MinValue, float.MinValue, float.MinValue];
+            for (int at = 0; at < t.Length; at += Stride)
+            {
+                if (float.IsNaN(t[at])) continue;
+                for (int k = 0; k < 3; k++) { b[k] = Math.Min(b[k], t[at + k]); b[k + 3] = Math.Max(b[k + 3], t[at + k] + (k == 1 ? 2 : 0)); }
+            }
+            if (b[0] <= b[3]) boxes.Add(b);
+        }
+        var cells = _fluidSteps.SelectMany(step => step).Select(c => c.Cell).ToList();
+        if (cells.Count > 0)
+            boxes.Add([cells.Min(c => c.X), cells.Min(c => c.Y), cells.Min(c => c.Z), cells.Max(c => c.X) + 1, cells.Max(c => c.Y) + 1, cells.Max(c => c.Z) + 1]);
+        return boxes.ToArray();
+    }
+
     /// <summary>Bytes held in memory for the tracks.</summary>
     public long TrackBytes => _tracks.Sum(t => (long)t.Length * sizeof(float));
 
@@ -74,12 +98,14 @@ public sealed class LifeRecording
         for (int m = 0; m < _movers.Length; m++)
         {
             var track = _tracks[m];
-            int at = index * 4;
+            int at = index * Stride;
             if (float.IsNaN(track[at])) continue;
             // Walking the path backward, a mob faces where it came from: the heading of the next sample, turned round.
-            int next = Math.Min(index + 1, Steps - 1) * 4;
-            float yaw = back && !float.IsNaN(track[next]) ? track[next + 3] + 180 : track[at + 3];
-            result.Add(_actors[_movers[m]] with { X = track[at], Y = track[at + 1], Z = track[at + 2], Yaw = yaw });
+            int next = Math.Min(index + 1, Steps - 1) * Stride;
+            bool turn = back && !float.IsNaN(track[next]);
+            float yaw = turn ? track[next + 3] + 180 : track[at + 3];
+            float head = turn ? track[next + 4] + 180 : track[at + 4];
+            result.Add(_actors[_movers[m]] with { X = track[at], Y = track[at + 1], Z = track[at + 2], Yaw = yaw, HeadYaw = head });
         }
         return result.ToArray();
     }
@@ -194,7 +220,8 @@ public sealed class LifeRecording
                 string text = e[0]!.GetValue<string>();
                 string id = SavedActors.FromText(text) ?? text;
                 current[id] = new ObservedEntity(e[1]!.GetValue<string>(), id, e[2]!.GetValue<double>(), e[3]!.GetValue<double>(),
-                    e[4]!.GetValue<double>(), e[5]!.GetValue<float>(), e[6]!.GetValue<float>(), e[7]!.GetValue<float>(), e[8]!.GetValue<float>());
+                    e[4]!.GetValue<double>(), e[5]!.GetValue<float>(), e[6]!.GetValue<float>(), e[7]!.GetValue<float>(), e[8]!.GetValue<float>(),
+                    e.Count > 9 ? e[9]!.GetValue<float>() : float.NaN);
             }
             foreach (var (id, e) in current)
             {
@@ -203,15 +230,15 @@ public sealed class LifeRecording
                 {
                     index[id] = i = actors.Count;
                     actors.Add(e);
-                    var track = new List<float>((samples + 1) * 4);
-                    for (int s = 0; s < samples; s++) track.AddRange([float.NaN, 0, 0, 0]);
+                    var track = new List<float>((samples + 1) * Stride);
+                    for (int s = 0; s < samples; s++) track.AddRange([float.NaN, 0, 0, 0, 0]);
                     tracks.Add(track);
                 }
                 var t = tracks[i];
-                t.AddRange([(float)e.X, (float)e.Y, (float)e.Z, e.Yaw]);
+                t.AddRange([(float)e.X, (float)e.Y, (float)e.Z, e.Yaw, float.IsNaN(e.HeadYaw) ? e.Yaw : e.HeadYaw]);
             }
             foreach (var t in tracks)
-                if (t.Count < (samples + 1) * 4) t.AddRange([float.NaN, 0, 0, 0]);
+                if (t.Count < (samples + 1) * Stride) t.AddRange([float.NaN, 0, 0, 0, 0]);
 
             var changes = new List<FluidChange>();
             foreach (var node in sample["fg"]?.AsArray() ?? [])
@@ -252,7 +279,7 @@ public sealed class LifeRecording
             var t = tracks[i];
             bool still = true;
             for (int s = 0; s < samples && still; s++)
-                still = !float.IsNaN(t[s * 4]) && t[s * 4] == t[0] && t[s * 4 + 1] == t[1] && t[s * 4 + 2] == t[2] && t[s * 4 + 3] == t[3];
+                for (int k = 0; k < Stride && still; k++) still = !float.IsNaN(t[s * Stride]) && t[s * Stride + k] == t[k];
             if (still) fixedOnes.Add(i);
             else { movers.Add(i); moverTracks.Add(t.ToArray()); }
         }

@@ -16,11 +16,15 @@ import javax.annotation.Nullable;
 /**
  * A player that only stands (hovers) somewhere so the game treats the place as visited: mobs near a player keep
  * moving, and chunks near one get random ticks and spawning. Nobody is connected; packets go nowhere. The recorder
- * leaves these players out of what it writes.
+ * leaves the observers out of what it writes; the walker (see {@link #walker}) is written like any entity.
  */
 final class ObserverPlayer extends ServerPlayer {
-    ObserverPlayer(ServerLevel level, GameProfile profile) {
+    /** A visible survival player that walks a route, recorded as "minecraft:player"; the others are invisible observers. */
+    final boolean walker;
+
+    ObserverPlayer(ServerLevel level, GameProfile profile, boolean walker) {
         super(level.getServer(), level, profile, ClientInformation.createDefault());
+        this.walker = walker;
         new Silent(level.getServer(), this, profile);
     }
 

@@ -22,6 +22,8 @@ def main():
                         help="grid spacing of the invisible observer players that keep the area running as if someone were there (0 = none)")
     parser.add_argument("--observer-height", type=int, default=20, help="blocks above the ground the observers hover")
     parser.add_argument("--stop-when-done", action="store_true", help="stop the server once the recording is written")
+    parser.add_argument("--walker-radius", type=int, default=0,
+                        help="add a visible player walking a circle of this radius round the villagers while recording (0 = none)")
     args = parser.parse_args()
     world = args.world.resolve(strict=True)
     target = args.directory.resolve()
@@ -46,6 +48,8 @@ def main():
         parser.error("record seconds must be 0-3600 and sample ticks 1-200")
     if args.observer_spacing != 0 and not 8 <= args.observer_spacing <= 256 or not 1 <= args.observer_height <= 64:
         parser.error("observer spacing must be 0 or 8-256 and height 1-64")
+    if not 0 <= args.walker_radius <= 256:
+        parser.error("walker radius must be 0-256")
 
     copy = target / "world"
     def ignored(folder, names):
@@ -57,7 +61,7 @@ def main():
         "minY": height[0], "maxY": height[1], "intervalTicks": args.interval_ticks,
         "recordSeconds": args.record_seconds, "sampleTicks": args.sample_ticks,
         "observerSpacing": args.observer_spacing, "observerHeight": args.observer_height,
-        "stopWhenDone": args.stop_when_done,
+        "stopWhenDone": args.stop_when_done, "walkerRadius": args.walker_radius,
     }, indent=2) + "\n", encoding="utf-8")
     (target / "server.properties").write_text(
         f"level-name=world\nserver-ip=127.0.0.1\nserver-port={args.port}\n"

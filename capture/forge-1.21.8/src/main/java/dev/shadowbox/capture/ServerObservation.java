@@ -28,13 +28,13 @@ public final class ServerObservation {
     /**
      * recordSeconds &gt; 0 also records the selection for that long into shadowbox-recording.jsonl.gz (see
      * {@link ServerRecorder}); sampleTicks (5), observerSpacing (32, 0 = no observer players), observerHeight (20)
-     * and stopWhenDone tune it.
+     * and stopWhenDone tune it; walkerRadius &gt; 0 adds a visible player walking a circle of that radius.
      */
     record Settings(String dimension, List<Point> corners, int minY, int maxY, int intervalTicks, int recordSeconds,
-                    int sampleTicks, int observerSpacing, int observerHeight, boolean stopWhenDone) {
+                    int sampleTicks, int observerSpacing, int observerHeight, boolean stopWhenDone, int walkerRadius) {
         Settings withDefaults() {
             return new Settings(dimension, corners, minY, maxY, intervalTicks, recordSeconds, sampleTicks == 0 ? 5 : sampleTicks,
-                observerSpacing, observerHeight == 0 ? 20 : observerHeight, stopWhenDone);
+                observerSpacing, observerHeight == 0 ? 20 : observerHeight, stopWhenDone, walkerRadius);
         }
     }
     private record Chunk(int x, int z) {}
@@ -96,7 +96,7 @@ public final class ServerObservation {
             || value.minY < -2048 || value.maxY > 2047 || value.minY > value.maxY || value.intervalTicks < 5
             || value.intervalTicks > 1200 || value.recordSeconds < 0 || value.recordSeconds > 3600
             || value.sampleTicks < 0 || value.sampleTicks > 200 || value.observerSpacing < 0 || value.observerSpacing > 0 && value.observerSpacing < 8
-            || value.observerHeight < 0 || value.observerHeight > 64) throw new IllegalArgumentException("Invalid dimensions, limits or sampling interval.");
+            || value.observerHeight < 0 || value.observerHeight > 64 || value.walkerRadius < 0 || value.walkerRadius > 256) throw new IllegalArgumentException("Invalid dimensions, limits or sampling interval.");
     }
 
     private static List<Chunk> selectedChunks(Settings value) {
@@ -137,7 +137,7 @@ public final class ServerObservation {
         return inside;
     }
 
-    private static boolean within(BlockPos p) {
+    static boolean within(BlockPos p) {
         return p.getY() >= settings.minY && p.getY() <= settings.maxY && within(p.getX(), p.getZ());
     }
 

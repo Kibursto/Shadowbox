@@ -13,40 +13,55 @@ internal partial class ObservedActors : Node3D
         public float StartYaw, EndYaw, Yaw;
         public float Phase;
         public float Step;
+        public float HeadTurn, HeadTarget;
         public bool Moving;
     }
 
-    private sealed class Batch(string id, Node3D parent, Texture2D? villagerSkin)
+    private sealed class Batch
     {
         public int Count => Actors.Count;
-        public readonly bool Villager = id == "minecraft:villager";
-        private readonly Vector3 _size = id switch
-        {
-            "minecraft:cow" or "minecraft:mooshroom" => new(.7f, 1.2f, 1.12f),
-            "minecraft:sheep" => new(.65f, 1.1f, 1f),
-            "minecraft:pig" => new(.65f, .85f, .95f),
-            _ => Vector3.One
-        };
-        private readonly MultiMesh[] _parts = MakeParts(id, parent, villagerSkin);
+        public readonly bool Villager;
+        private readonly bool _villagerShape;
+        private readonly MobModels.Model? _model;
+        private readonly Vector3 _size;
+        private readonly MultiMesh[] _parts;
 
-        private static MultiMesh[] MakeParts(string id, Node3D parent, Texture2D? skin)
+        public Batch(string id, string look, Node3D parent, Texture2D? villagerSkin, Func<string, Texture2D?> texture)
         {
+            Villager = id == "minecraft:villager";
+            _model = MobModels.For(id);
+            _size = id switch
+            {
+                "minecraft:cow" or "minecraft:mooshroom" => new(.7f, 1.2f, 1.12f),
+                "minecraft:sheep" => new(.65f, 1.1f, 1f),
+                "minecraft:pig" => new(.65f, .85f, .95f),
+                _ => Vector3.One
+            };
             Mesh[] meshes;
-            if (id == "minecraft:villager")
-                meshes = VillagerModel.Parts(EntityMeshBuilder.Skin(skin, new Color("b4885f")));
+            var layers = look.Split('|');
+            Texture2D? Layer(int i) => layers.Length > i && layers[i].Length > 0 ? texture(layers[i]) : null;
+            if (Villager)
+            {
+                _villagerShape = true;
+                meshes = VillagerModel.Parts(EntityMeshBuilder.Skin(villagerSkin, new Color("b4885f")));
+            }
+            else if (MobModels.VillagerLike(id) is not null)
+            {
+                _villagerShape = true;
+                meshes = VillagerModel.Parts(EntityMeshBuilder.Skin(Layer(0), new Color("6e8f5e")));
+            }
+            else if (_model is not null)
+                meshes = MobModels.Build(_model, Layer(0), Layer(1), layers.Length > 2 && layers[2].Length > 0 ? new Color(layers[2]) : Colors.White);
             else
             {
                 var color = id switch
                 {
-                    "minecraft:cow" or "minecraft:mooshroom" => new Color("694c3d"),
-                    "minecraft:sheep" => new Color("ede6d3"),
-                    "minecraft:pig" => new Color("e6979d"),
                     "minecraft:item" or "minecraft:experience_orb" => new Color("ecca61"),
                     _ => new Color("8ca7a5")
                 };
                 meshes = [new BoxMesh { Material = new StandardMaterial3D { AlbedoColor = color } }];
             }
-            return meshes.Select(mesh =>
+            _parts = meshes.Select(mesh =>
             {
                 var multi = new MultiMesh { TransformFormat = MultiMesh.TransformFormatEnum.Transform3D, Mesh = mesh };
                 parent.AddChild(new MultiMeshInstance3D { Multimesh = multi });
@@ -67,7 +82,7 @@ internal partial class ObservedActors : Node3D
                 var sample = actor.Sample;
                 float width = Math.Max(.05f, sample.Width);
                 float height = Math.Max(.05f, sample.Height);
-                if (Villager)
+                if (_villagerShape)
                 {
                     var scale = new Vector3(width / .6f, height / 1.95f, width / .6f);
                     var shape = basis.ScaledLocal(scale);
@@ -79,6 +94,22 @@ internal partial class ObservedActors : Node3D
                         var pivot = actor.Position + shape * new Vector3(.125f * side, .75f, 0);
                         var foot = shape * new Basis(Vector3.Right, actor.Step * side);
                         _parts[leg + 1].SetInstanceTransform(i, new(foot, pivot));
+                    }
+                }
+                else if (_model is not null)
+                {
+                    var shape = basis.ScaledLocal(Vector3.One * Math.Clamp(height / _model.Height, .2f, 4f));
+                    for (int p = 0; p < _model.Parts.Length; p++)
+                    {
+                        var part = _model.Parts[p];
+                        var turn = part.Motion switch
+                        {
+                            MobModels.Motion.SwingA => new Basis(Vector3.Right, actor.Step),
+                            MobModels.Motion.SwingB => new Basis(Vector3.Right, -actor.Step),
+                            MobModels.Motion.Head => new Basis(Vector3.Up, actor.HeadTurn),
+                            _ => Basis.Identity
+                        };
+                        _parts[p].SetInstanceTransform(i, new(shape * turn, actor.Position + shape * MobModels.Pivot(part)));
                     }
                 }
                 else
@@ -95,6 +126,8 @@ internal partial class ObservedActors : Node3D
     private int _originX, _originZ;
     private Func<string, string> _appearance = _ => "";
     private Func<string, Texture2D?> _villagerSkin = _ => null;
+    private Func<string, string, string> _look = (_, _) => "";
+    private Func<string, Texture2D?> _texture = _ => null;
     private float _elapsed, _duration;
     private long? _tick;
     private bool _paused;
@@ -105,8 +138,13 @@ internal partial class ObservedActors : Node3D
 
     /// <param name="appearance">Villager appearance key for an actor id (biome type, profession, level).</param>
     /// <param name="villagerSkin">Composited skin for an appearance key.</param>
-    public void Configure(int originX, int originZ, Func<string, string> appearance, Func<string, Texture2D?> villagerSkin)
+    /// <param name="look">Mob appearance key (<see cref="MobModels.Look"/>) for an entity type and actor id.</param>
+    /// <param name="texture">Entity texture from the client JAR by texture id, e.g. "minecraft:entity/pig/temperate_pig".</param>
+    public void Configure(int originX, int originZ, Func<string, string> appearance, Func<string, Texture2D?> villagerSkin,
+        Func<string, string, string>? look = null, Func<string, Texture2D?>? texture = null)
     {
+        _look = look ?? ((_, _) => "");
+        _texture = texture ?? (_ => null);
         _originX = originX;
         _originZ = originZ;
         _appearance = appearance;
@@ -160,10 +198,13 @@ internal partial class ObservedActors : Node3D
             actor.StartYaw = actor.Start == position ? yaw : actor.Yaw;
             actor.EndYaw = yaw;
             actor.Moving = moved;
-            string look = sample.Id == "minecraft:villager" ? _appearance(sample.Uuid) : "";
+            string look = sample.Id == "minecraft:villager" ? _appearance(sample.Uuid) : _look(sample.Id, sample.Uuid);
             string key = sample.Id + "|" + look;
             if (!_batches.TryGetValue(key, out var batch))
-                _batches.Add(key, batch = new Batch(sample.Id, this, look.Length > 0 ? _villagerSkin(look) : null));
+                _batches.Add(key, batch = new Batch(sample.Id, look, this,
+                    sample.Id == "minecraft:villager" && look.Length > 0 ? _villagerSkin(look) : null, _texture));
+            // Head turned away from the body (degrees in the game, radians here, same sense as the body yaw).
+            actor.HeadTarget = float.IsNaN(sample.HeadYaw) ? 0 : Mathf.Wrap(-Mathf.DegToRad(sample.HeadYaw - sample.Yaw), -Mathf.Pi, Mathf.Pi);
             batch.Actors.Add(actor);
             if (batch.Villager && moved) MovingVillagers++;
         }
@@ -201,8 +242,9 @@ internal partial class ObservedActors : Node3D
             if (path.LengthSquared() > .0000001f) actor.Phase += path.Length() * 10f;
             var swing = actor.Moving && t < 1 ? Mathf.Sin(actor.Phase) * .6f : 0;
             actor.Step = Mathf.MoveToward(actor.Step, swing, delta * 7f);
+            actor.HeadTurn = Mathf.MoveToward(actor.HeadTurn, Mathf.Clamp(actor.HeadTarget, -1.3f, 1.3f), delta * 4f);
         }
         foreach (var batch in _batches.Values) batch.Draw();
-        if (t >= 1 && _actors.Values.All(a => a.Step == 0)) SetProcess(false);
+        if (t >= 1 && _actors.Values.All(a => a.Step == 0 && a.HeadTurn == Mathf.Clamp(a.HeadTarget, -1.3f, 1.3f))) SetProcess(false);
     }
 }

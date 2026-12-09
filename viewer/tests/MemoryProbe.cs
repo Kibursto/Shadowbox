@@ -46,7 +46,7 @@ public partial class MemoryProbe : Node
             VoxelPreview.AutoPlayLife = args.Contains("sim");   // "sim": load and play the server recording, if there is one
             var preview = new VoxelPreview();
             AddChild(preview);
-            string? machine = args.Skip(4).FirstOrDefault(a => a is not ("sim" or "shot"));
+            string? machine = args.Skip(4).FirstOrDefault(a => a is not ("sim" or "shot" or "away"));
             preview.OpenSavedContents(contents, args[1] == "-" ? null : args[1], null, machine is null ? null : [machine]);
             contents = null!;
             preview.Position = Vector2I.Zero;
@@ -62,12 +62,33 @@ public partial class MemoryProbe : Node
             for (double t = step; t <= seconds + .01; t += step)
             {
                 while (watch.Elapsed.TotalSeconds < t) { await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); frames++; }
-                GD.Print($"frames={frames} " + Report($"idle {t:0}s") + $" rebuilds={preview.VisualRebuilds} ms={preview.VisualRebuildMilliseconds:0}");
+                GD.Print($"frames={frames} " + Report($"idle {t:0}s") + $" rebuilds={preview.VisualRebuilds} ms={preview.VisualRebuildMilliseconds:0} state={preview.LifeState}");
             }
             GC.Collect(2, GCCollectionMode.Aggressive, true, true);
             for (int i = 0; i < 3; i++) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
             GD.Print(Report("after forced GC"));
             if (args.Contains("sim")) GD.Print($"LIFE movers={preview.LifeMovers} movingVillagers={preview.MovingVillagers}");
+            if (args.Contains("away"))
+            {
+                // Look far outside the selection: playback should pause at once and the recording go after 10 s.
+                preview.View(new Vector3(-2000, 400, -2000), 0, .3f, 4);
+                var away = System.Diagnostics.Stopwatch.StartNew();
+                string first = "";
+                GD.Print($"AWAY from state={preview.LifeState}");
+                while (away.Elapsed.TotalSeconds < 16)
+                {
+                    await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                    if (first == "" && preview.LifeState == "paused") { first = "paused"; GD.Print($"AWAY paused after {away.Elapsed.TotalSeconds:0.0}s"); }
+                }
+                VoxelPreview.TrimMemory();
+                GD.Print(Report("looked away 16s") + $" state={preview.LifeState}");
+                preview.View(new Vector3(244, 70, 70), .7f, .5f, 40);
+                away.Restart();
+                while (away.Elapsed.TotalSeconds < 12 && preview.LifeState != "playing") await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                GD.Print(Report("looked back") + $" state={preview.LifeState} after {away.Elapsed.TotalSeconds:0.0}s");
+                for (int i = 0; i < 10; i++) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                GD.Print(Report("playing again") + $" state={preview.LifeState}");
+            }
             preview.Memory.Refresh();
             GD.Print("METER " + preview.Memory.Text + "\n" + preview.Memory.TooltipText);
             if (args.Contains("shot"))
