@@ -157,4 +157,4 @@ Shadowbox 選區原況新增「播放假人錄製」：用錄到的骨骼矩陣�
 
 ## 錄製版分支
 
-`recorded-only` 分支執行時不做即時推算：生物的走動第一次錄好後只播放，液體維持存檔原狀，機器照舊用真實遊戲的錄製。播放時記憶體和靜態畫面幾乎相同。詳見 [錄製版分支](docs/recorded-only.md)。
+`recorded-only` 分支執行時不做任何推算：生物和液體的活動由真正的 Minecraft 伺服器錄下（Shadowbox 觀測模組 0.3.0，`shadowbox-recording.jsonl.gz`），進入選區後自動播放；機器照舊用真實遊戲的錄製。詳見 [錄製版分支](docs/recorded-only.md)。

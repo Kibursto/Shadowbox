@@ -9,7 +9,7 @@ plugins {
     id 'net.minecraftforge.gradle' version '[7.0.3,8)'
 }
 
-version = '0.2.3'
+version = '0.3.0'
 base { archivesName = 'shadowbox-capture-1.21.8' }
 group = 'dev.shadowbox'
 
@@ -88,7 +88,7 @@ tasks.register('observerJar', Jar) {
     archiveBaseName = 'shadowbox-observer-1.21.8'
     archiveVersion = ''
     from(sourceSets.main.output) {
-        include 'dev/shadowbox/capture/ShadowboxCapture.class', 'dev/shadowbox/capture/ServerObservation*.class'
+        include 'dev/shadowbox/capture/ShadowboxCapture.class', 'dev/shadowbox/capture/ServerObservation*.class', 'dev/shadowbox/capture/ServerRecorder*.class', 'dev/shadowbox/capture/ObserverPlayer*.class'
     }
     from('src/observation/resources')
     from('src/main/resources') { include 'pack.mcmeta' }

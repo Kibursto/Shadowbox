@@ -6,7 +6,7 @@ namespace Shadowbox.Viewer;
 /// Opens 選區原況 and prints where the memory is at each stage: process RSS, the .NET heap (live and committed),
 /// Godot's own allocations and the renderer's buffers and textures.
 /// Args: world, client JAR ("-" for the simplified look), selection "minX,minZ,maxX,maxZ[,minY,maxY]",
-/// idle seconds, then optional "sim" (play the mob recording while idling, making it first if there is none), "shot" (save stills) and a machine recording.
+/// idle seconds, then optional "sim" (play the server recording of the selection while idling, if there is one), "shot" (save stills) and a machine recording.
 /// </summary>
 public partial class MemoryProbe : Node
 {
@@ -43,7 +43,7 @@ public partial class MemoryProbe : Node
             var contents = await Task.Run(() => SavedWorldContents.Read(args[0], selection));
             GD.Print(Report("world read") + $" seconds={watch.Elapsed.TotalSeconds:0.0} fluids={contents.Fluids.Count} entities={contents.Scene.Entities?.Count}");
             watch.Restart();
-            VoxelPreview.AutoPlayLife = args.Contains("sim");
+            VoxelPreview.AutoPlayLife = args.Contains("sim");   // "sim": load and play the server recording, if there is one
             var preview = new VoxelPreview();
             AddChild(preview);
             string? machine = args.Skip(4).FirstOrDefault(a => a is not ("sim" or "shot"));

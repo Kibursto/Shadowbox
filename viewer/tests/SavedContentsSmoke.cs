@@ -52,47 +52,46 @@ public partial class SavedContentsSmoke : Node
             Check(preview.FaceCount > 0, "No terrain was drawn");
             if (local)
             {
-                var simulation = new LocalSimulation(contents, seed: 15);
-                var sources = contents.Fluids.Where(f => f.Level == 0).ToArray();
-                var flowProbe = new LocalSimulation(contents with { Fluids = sources }, seed: 15);
-                var before = simulation.Advance(6, 6);
-                var original = before.Entities.Single(e => e.Id == "minecraft:villager");
-                var moved = false;
-                bool fluidsChanged = false;
-                for (int i = 0; i < 96; i++)
+                // A server recording in which the fixture villager walks two blocks east and the water source's
+                // neighbour fills: the window plays both without simulating anything.
+                var villager = entities.Select((e, i) => (e, i)).First(p => p.e.Id == "minecraft:villager");
+                string id = SavedActors.Id(villager.e, villager.i);
+                var ints = System.Text.Json.Nodes.JsonNode.Parse(id)!.AsArray().Select(n => (uint)n!.GetValue<int>()).ToArray();
+                string hex = string.Concat(ints.Select(n => n.ToString("x8")));
+                string uuid = $"{hex[..8]}-{hex[8..12]}-{hex[12..16]}-{hex[16..20]}-{hex[20..]}";
+                var water = contents.Fluids.First(f => f.Kind == "minecraft:water");
+                var tmp = Path.Combine(Path.GetTempPath(), "shadowbox-smoke-recording.jsonl");
+                var lines = new List<string>
                 {
-                    var frame = simulation.Advance(6, 6);
-                    Check(frame.Entities.Length == entities.Count, "Local simulation changed the set of saved actors");
-                    var current = frame.Entities.Single(e => e.Uuid == original.Uuid);
-                    moved |= Math.Abs(current.X - original.X) + Math.Abs(current.Z - original.Z) > .05;
-                    var liquidFrame = flowProbe.Advance(6, 6);
-                    if (liquidFrame.ChangedFluids is not { } update) continue;
-                    fluidsChanged |= update.Count > sources.Length;
-                    Check(update.All(f => selection.Contains(f.Block.X, f.Block.Z) &&
-                        f.Block.Y >= selection.Height.Min && f.Block.Y <= selection.Height.Max),
-                        "Local fluids escaped the selection");
-                    foreach (var source in sources)
-                        Check(update.Any(f => f.Block.X == source.Block.X && f.Block.Y == source.Block.Y &&
-                            f.Block.Z == source.Block.Z && f.Level == 0), "Saved liquid source disappeared");
+                    "{\"format\":\"shadowbox-server-recording\",\"version\":1,\"dimension\":\"minecraft:overworld\"," +
+                    "\"corners\":[{\"x\":0,\"z\":0},{\"x\":12,\"z\":0},{\"x\":12,\"z\":12},{\"x\":0,\"z\":12}],\"minY\":70,\"maxY\":78," +
+                    "\"sampleTicks\":5,\"startTick\":100}"
+                };
+                for (int i = 0; i < 9; i++)
+                {
+                    string e = FormattableString.Invariant($"[\"{uuid}\",\"minecraft:villager\",{villager.e.X + i * .25},{villager.e.Y},{villager.e.Z},-90,0,0.6,1.95]");
+                    string f = i == 0 ? FormattableString.Invariant($",\"f\":[[{water.Block.X},{water.Block.Y},{water.Block.Z},\"minecraft:water\",0.8888889,8,true,0,0,0]]")
+                        : i == 4 ? ",\"fg\":[[" + water.Block.X + "," + water.Block.Y + "," + water.Block.Z + "]]" : "";
+                    lines.Add($"{{\"t\":{100 + i * 5},\"e\":[{e}]{f}}}");
                 }
-                Check(moved, "The original villager did not move locally");
-                Check(fluidsChanged, "The liquid source did not spread into surrounding empty cells");
-                var idle = simulation.Advance(600, 600);
-                var distant = simulation.Advance(600, 600);
-                Check(distant.ActiveAnimals == 0 && distant.Entities.SequenceEqual(idle.Entities),
-                    "Out-of-range actors still advanced");
-                var start = All(preview).OfType<Button>().Single(b => b.Text == "播放生物錄製");
-                start.EmitSignal(Button.SignalName.Pressed);
+                System.IO.File.WriteAllLines(tmp, lines);
+                var recording = LifeRecording.Read(tmp, selection);
+                Check(recording.Steps == 9 && recording.MoverCount == 1 && recording.FluidChangeCount == 1, "Server recording was not read back");
+                var dialog = All(preview).OfType<FileDialog>().Single(d => d.Title == "選擇伺服器錄製檔");
+                dialog.EmitSignal(FileDialog.SignalName.FileSelected, tmp);
                 Label? status = null;
-                for (int i = 0; i < 24 && status is null; i++)
+                for (int i = 0; i < 40 && status is null; i++)
                 {
                     await ToSignal(GetTree().CreateTimer(.2), SceneTreeTimer.SignalName.Timeout);
-                    status = All(preview).OfType<Label>().FirstOrDefault(l => l.Text.StartsWith("本機 tick "));
+                    status = All(preview).OfType<Label>().FirstOrDefault(l => l.Text.StartsWith("伺服器錄製 "));
                 }
-                Check(status is not null && start.Text == "暫停本機推算", "Desktop did not start local simulation");
+                var start = All(preview).OfType<Button>().Single(b => b.Text.Contains("伺服器錄製") && b.Text != "載入伺服器錄製");
+                Check(status is not null && start.Text == "暫停伺服器錄製", "Desktop did not play the server recording");
+                Check(preview.LifeMovers == 1, "The recorded villager is not moving");
                 start.EmitSignal(Button.SignalName.Pressed);
-                Check(start.Text == "繼續本機推算", "Local simulation could not pause");
-                GD.Print("PASS: local simulation started without Forge or a JSON file; stock animals and water changed");
+                Check(start.Text == "繼續伺服器錄製", "Server recording could not pause");
+                System.IO.File.Delete(tmp);
+                GD.Print("PASS: a server recording played without any local simulation");
             }
             if (args.Length > 1 && !large && !local)
             {

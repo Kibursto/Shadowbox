@@ -3,10 +3,10 @@ loaderVersion="[58,)"
 license="MIT"
 [[mods]]
 modId="shadowbox_capture"
-version="0.2.3"
+version="0.3.0"
 displayName="Shadowbox World Observation"
 displayTest="IGNORE_SERVER_VERSION"
-description='''Dedicated server world observation for Shadowbox.'''
+description='''Dedicated server world observation and recording for Shadowbox.'''
 [[dependencies.shadowbox_capture]]
 modId="forge"
 mandatory=true

@@ -1,150 +1,280 @@
 using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace Shadowbox.Core;
 
+/// <summary>One liquid cell changing between two samples of a recording: what it was and what it became (null = no liquid).</summary>
+public readonly record struct FluidChange((int X, int Y, int Z) Cell, SavedFluid? Before, SavedFluid? After);
+
 /// <summary>
-/// The mobs of a selection walking about, recorded once and then only played back: the viewer holds no simulation,
-/// no path-finding and no liquid model while it runs, just each moving mob's position four times a second.
-/// A recording is made by running <see cref="LocalSimulation"/> over the whole selection as fast as it will go
-/// (<see cref="Bake"/>) and can equally be filled from positions logged by the real game. It plays forward and
-/// then backward, with the mobs turned round, so it never jumps and never ends.
+/// The mobs and liquids of a selection as a real Minecraft server ran them, recorded by the Shadowbox observer mod
+/// (<c>shadowbox-recording.jsonl.gz</c>) and only played back here: Shadowbox itself computes no walking, no
+/// path-finding and no flowing. A recording plays forward and then backward, with the mobs turned round, so it
+/// never jumps and never ends.
 /// </summary>
+/// <remarks>
+/// File: gzip'd JSON lines. Line 1 is the header
+/// <c>{"format":"shadowbox-server-recording","version":1,"dimension","corners","minY","maxY","sampleTicks","startTick",…}</c>;
+/// every further line is one sample <c>{"t":tick,"e":[[uuid,id,x,y,z,yaw,pitch,width,height],…],"g":[uuid,…],
+/// "f":[[x,y,z,id,height,amount,source,fx,fy,fz],…],"fg":[[x,y,z],…]}</c> holding what appeared or changed since
+/// the previous sample ("e", "f") and what went away ("g", "fg"). The first sample holds everything.
+/// </remarks>
 public sealed class LifeRecording
 {
-    public const double StepSeconds = .25;
-    private const string Magic = "SBXLIFE1";
+    public const string FileName = "shadowbox-recording.jsonl.gz";
+    public const string Format = "shadowbox-server-recording";
 
-    private readonly ObservedEntity[] _actors;
-    private readonly int[] _movers;        // indices into _actors
-    private readonly float[][] _tracks;    // per mover: x, y, z, yaw for every step
+    private readonly ObservedEntity[] _actors;  // every entity seen, as first seen
+    private readonly int[] _fixed;              // present in every sample and never moved
+    private readonly int[] _movers;             // the rest, with a track each
+    private readonly float[][] _tracks;         // per mover: x, y, z, yaw per sample; x = NaN while absent
+    private readonly FluidChange[][] _fluidSteps; // [i] = changes from sample i-1 to sample i ([0] empty)
 
+    public int SampleTicks { get; }
+    public double StepSeconds => SampleTicks / 20d;
+    public long StartTick { get; }
     public int Steps { get; }
+    public double Seconds => (Steps - 1) * StepSeconds;
     public int ActorCount => _actors.Length;
     public int MoverCount => _movers.Length;
-    public double Seconds => Steps * StepSeconds;
+    /// <summary>Liquid cells at the first sample, with the heights and flows the server computed.</summary>
+    public IReadOnlyList<SavedFluid> Fluids { get; }
+    public int FluidChangeCount => _fluidSteps.Sum(s => s.Length);
+    /// <summary>Observer players the recorder placed so that the area ran as if someone were there (0 = none).</summary>
+    public int Observers { get; }
     /// <summary>Bytes held in memory for the tracks.</summary>
     public long TrackBytes => _tracks.Sum(t => (long)t.Length * sizeof(float));
 
-    private LifeRecording(ObservedEntity[] actors, int[] movers, float[][] tracks, int steps) =>
-        (_actors, _movers, _tracks, Steps) = (actors, movers, tracks, steps);
-
-    /// <summary>Runs the walking rules once over every mob of the selection and keeps where each one went.</summary>
-    public static LifeRecording Bake(SavedWorldContents world, int seconds, int seed = 1)
+    private LifeRecording(ObservedEntity[] actors, int[] @fixed, int[] movers, float[][] tracks, FluidChange[][] fluidSteps,
+        IReadOnlyList<SavedFluid> fluids, int sampleTicks, long startTick, int observers)
     {
-        int steps = Math.Max(2, (int)(seconds / StepSeconds));
-        var simulation = new LocalSimulation(world, seed);
-        var selection = world.Scene.Report.Selection;
-        double x = (selection.MinX + selection.MaxX) / 2d, z = (selection.MinZ + selection.MaxZ) / 2d;
-        var first = LocalSimulation.SavedActors(world.Scene.Entities ?? []);
-        var all = new float[first.Length][];
-        for (int i = 0; i < first.Length; i++) all[i] = new float[steps * 4];
-        var moved = new bool[first.Length];
-        for (int step = 0; step < steps; step++)
-        {
-            var now = step == 0 ? first : simulation.Advance(x, z, int.MaxValue / 2).Entities;
-            for (int i = 0; i < first.Length; i++)
-            {
-                var e = now[i];
-                all[i][step * 4] = (float)e.X;
-                all[i][step * 4 + 1] = (float)e.Y;
-                all[i][step * 4 + 2] = (float)e.Z;
-                all[i][step * 4 + 3] = e.Yaw;
-                if (!moved[i] && (e.X != first[i].X || e.Y != first[i].Y || e.Z != first[i].Z)) moved[i] = true;
-            }
-        }
-        var movers = Enumerable.Range(0, first.Length).Where(i => moved[i]).ToArray();
-        return new(first, movers, movers.Select(i => all[i]).ToArray(), steps);
+        (_actors, _fixed, _movers, _tracks, _fluidSteps, Fluids) = (actors, @fixed, movers, tracks, fluidSteps, fluids);
+        (SampleTicks, StartTick, Observers, Steps) = (sampleTicks, startTick, observers, fluidSteps.Length);
     }
 
-    /// <summary>Every mob at a moment of playback; mobs that never move are the saved ones, untouched.</summary>
+    /// <summary>Which sample a playback step shows: 0, 1, … n-1, n-2, … 1, 0, 1, …</summary>
+    public int Index(long step)
+    {
+        int period = 2 * (Steps - 1), k = (int)(step % period);
+        return k >= Steps ? period - k : k;
+    }
+
+    private bool Backward(long step) => step % (2 * (Steps - 1)) >= Steps;
+
+    /// <summary>Every entity present at a playback step.</summary>
     public ObservedEntity[] Sample(long step)
     {
-        // 0, 1, … n-1, n-2, … 1, 0, 1, …
-        int period = 2 * (Steps - 1), k = (int)(step % period);
-        bool back = k >= Steps;
-        int index = back ? period - k : k;
-        var result = (ObservedEntity[])_actors.Clone();
+        int index = Index(step);
+        bool back = Backward(step);
+        var result = new List<ObservedEntity>(_fixed.Length + _movers.Length);
+        foreach (int i in _fixed) result.Add(_actors[i]);
         for (int m = 0; m < _movers.Length; m++)
         {
             var track = _tracks[m];
             int at = index * 4;
-            // Walking the path backward, a mob faces where it came from: the heading of the next step, turned round.
-            float yaw = back ? track[Math.Min(index + 1, Steps - 1) * 4 + 3] + 180 : track[at + 3];
-            result[_movers[m]] = _actors[_movers[m]] with { X = track[at], Y = track[at + 1], Z = track[at + 2], Yaw = yaw };
+            if (float.IsNaN(track[at])) continue;
+            // Walking the path backward, a mob faces where it came from: the heading of the next sample, turned round.
+            int next = Math.Min(index + 1, Steps - 1) * 4;
+            float yaw = back && !float.IsNaN(track[next]) ? track[next + 3] + 180 : track[at + 3];
+            result.Add(_actors[_movers[m]] with { X = track[at], Y = track[at + 1], Z = track[at + 2], Yaw = yaw });
         }
-        return result;
+        return result.ToArray();
+    }
+
+    /// <summary>Liquid changes on the way from playback step <paramref name="step"/> - 1 to <paramref name="step"/>,
+    /// as (cell, liquid now or null).</summary>
+    public IEnumerable<((int X, int Y, int Z) Cell, SavedFluid? Now)> FluidsAt(long step)
+    {
+        if (step <= 0) yield break;
+        int from = Index(step - 1), to = Index(step);
+        if (to == from + 1)
+            foreach (var c in _fluidSteps[to]) yield return (c.Cell, c.After);
+        else if (to == from - 1)
+            foreach (var c in _fluidSteps[from]) yield return (c.Cell, c.Before);
     }
 
     /// <summary>Game tick of a playback step, always increasing, for interpolating between samples.</summary>
-    public static long Tick(long step) => step * 5;
+    public long Tick(long step) => step * SampleTicks;
 
-    /// <summary>Identifies the mobs a recording belongs to: the same saved entities give the same key.</summary>
+    /// <summary>Identifies the saved mobs a selection holds: the same saved entities give the same key.</summary>
     public static string Key(SavedWorldContents world)
     {
         var text = new StringBuilder();
         var s = world.Scene.Report.Selection;
         text.Append(s.Dimension).Append(s.MinX).Append(',').Append(s.MinZ).Append(',').Append(s.MaxX).Append(',').Append(s.MaxZ)
             .Append(',').Append(s.Height.Min).Append(',').Append(s.Height.Max);
-        foreach (var e in LocalSimulation.SavedActors(world.Scene.Entities ?? []))
+        foreach (var e in SavedActors.Of(world.Scene.Entities ?? []))
             text.Append('|').Append(e.Uuid).Append(e.X.ToString("0.###")).Append(e.Z.ToString("0.###"));
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text.ToString())))[..24].ToLowerInvariant();
     }
 
-    public void Write(string path)
+    private static Stream Open(string path)
     {
-        var temporary = path + ".tmp";
-        using (var file = File.Create(temporary))
-        using (var zip = new GZipStream(file, CompressionLevel.Optimal))
-        using (var writer = new BinaryWriter(zip, Encoding.UTF8))
-        {
-            writer.Write(Magic);
-            writer.Write(Steps);
-            writer.Write(_actors.Length);
-            foreach (var a in _actors)
-            {
-                writer.Write(a.Id); writer.Write(a.Uuid);
-                writer.Write(a.X); writer.Write(a.Y); writer.Write(a.Z);
-                writer.Write(a.Yaw); writer.Write(a.Pitch); writer.Write(a.Width); writer.Write(a.Height);
-            }
-            writer.Write(_movers.Length);
-            for (int m = 0; m < _movers.Length; m++)
-            {
-                writer.Write(_movers[m]);
-                foreach (float value in _tracks[m]) writer.Write(value);
-            }
-        }
-        File.Move(temporary, path, true);
+        var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        var head = new byte[2];
+        int n = file.Read(head);
+        file.Position = 0;
+        return n == 2 && head[0] == 0x1f && head[1] == 0x8b ? new GZipStream(file, CompressionMode.Decompress) : file;
     }
 
-    public static LifeRecording Read(string path)
+    private static string DimensionName(AreaSelection s) => s.Dimension switch
     {
-        using var file = File.OpenRead(path);
-        using var zip = new GZipStream(file, CompressionMode.Decompress);
-        using var reader = new BinaryReader(zip, Encoding.UTF8);
-        try
+        "overworld" => "minecraft:overworld", "nether" => "minecraft:the_nether", _ => "minecraft:the_end"
+    };
+
+    /// <summary>Why a recording does not fit a selection, or null when it does. Reads the first line only.</summary>
+    public static string? Mismatch(string path, AreaSelection selection)
+    {
+        using var reader = new StreamReader(Open(path), Encoding.UTF8);
+        return Mismatch(Header(reader.ReadLine()), selection);
+    }
+
+    private static JsonObject Header(string? line)
+    {
+        JsonObject? header = null;
+        try { header = line is null ? null : JsonNode.Parse(line) as JsonObject; }
+        catch (JsonException) { }
+        if (header?["format"]?.GetValue<string>() != Format || header["version"]?.GetValue<int>() != 1)
+            throw new InvalidDataException("這不是 Shadowbox 伺服器錄製檔（shadowbox-recording.jsonl.gz）。");
+        return header;
+    }
+
+    private static string? Mismatch(JsonObject header, AreaSelection selection)
+    {
+        if (header["dimension"]?.GetValue<string>() != DimensionName(selection)) return "錄製檔的維度和選區不同。";
+        var corners = header["corners"]?.AsArray().Select(c => (X: c!["x"]!.GetValue<int>(), Z: c["z"]!.GetValue<int>())).ToArray() ?? [];
+        if (corners.Length == 0) return "錄製檔沒有範圍。";
+        if (corners.Min(c => c.X) > selection.MinX || corners.Max(c => c.X) < selection.MaxX ||
+            corners.Min(c => c.Z) > selection.MinZ || corners.Max(c => c.Z) < selection.MaxZ ||
+            header["minY"]!.GetValue<int>() > selection.Height.Min || header["maxY"]!.GetValue<int>() < selection.Height.Max)
+            return "錄製檔的範圍沒有涵蓋整個選區。";
+        return null;
+    }
+
+    /// <summary>Reads a server recording, keeping only what lies inside <paramref name="selection"/>.</summary>
+    public static LifeRecording Read(string path, AreaSelection selection)
+    {
+        using var reader = new StreamReader(Open(path), Encoding.UTF8);
+        var header = Header(reader.ReadLine());
+        if (Mismatch(header, selection) is { } why) throw new InvalidDataException(why);
+        int sampleTicks = header["sampleTicks"]?.GetValue<int>() ?? 0;
+        if (sampleTicks is < 1 or > 1200) throw new InvalidDataException("錄製檔的取樣間隔不合理。");
+        long startTick = header["startTick"]?.GetValue<long>() ?? 0;
+        int observers = header["observers"]?.GetValue<int>() ?? 0;
+        int minY = selection.Height.Min, maxY = selection.Height.Max;
+        bool Inside(double x, double y, double z) =>
+            y >= minY && y < maxY + 1 && selection.Contains((int)Math.Floor(x), (int)Math.Floor(z));
+
+        var index = new Dictionary<string, int>();       // actor id → index in actors
+        var actors = new List<ObservedEntity>();
+        var tracks = new List<List<float>>();             // per actor, x/y/z/yaw per sample
+        var current = new Dictionary<string, ObservedEntity>();  // as of the latest sample, by actor id
+        var fluids = new Dictionary<(int, int, int), SavedFluid>();
+        var firstFluids = new List<SavedFluid>();
+        var fluidSteps = new List<FluidChange[]>();
+        int samples = 0;
+        string? line;
+        while ((line = reader.ReadLine()) is not null)
         {
-            if (reader.ReadString() != Magic) throw new InvalidDataException("這不是 Shadowbox 生物錄製檔。");
-            int steps = reader.ReadInt32(), count = reader.ReadInt32();
-            if (steps < 2 || steps > 200_000 || count < 0 || count > 100_000) throw new InvalidDataException("生物錄製檔的大小不合理。");
-            var actors = new ObservedEntity[count];
-            for (int i = 0; i < count; i++)
-                actors[i] = new(reader.ReadString(), reader.ReadString(), reader.ReadDouble(), reader.ReadDouble(), reader.ReadDouble(),
-                    reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
-            int moving = reader.ReadInt32();
-            if (moving < 0 || moving > count) throw new InvalidDataException("生物錄製檔的移動生物數量不合理。");
-            var movers = new int[moving];
-            var tracks = new float[moving][];
-            for (int m = 0; m < moving; m++)
+            if (line.Length == 0) continue;
+            JsonObject sample;
+            try { sample = JsonNode.Parse(line) as JsonObject ?? throw new InvalidDataException("錄製檔有一行不是物件。"); }
+            catch (JsonException) when (reader.Peek() < 0) { break; }   // the recorder was stopped mid-line
+            catch (JsonException ex) { throw new InvalidDataException("錄製檔第 " + (samples + 2) + " 行無法讀取。", ex); }
+            if (samples >= 100_000) throw new InvalidDataException("錄製檔的取樣數超過 100,000。");
+
+            foreach (var gone in sample["g"]?.AsArray() ?? [])
+                if (SavedActors.FromText(gone!.GetValue<string>()) is { } id) current.Remove(id);
+            foreach (var node in sample["e"]?.AsArray() ?? [])
             {
-                movers[m] = reader.ReadInt32();
-                if ((uint)movers[m] >= count) throw new InvalidDataException("生物錄製檔指向不存在的生物。");
-                var track = tracks[m] = new float[steps * 4];
-                for (int i = 0; i < track.Length; i++) track[i] = reader.ReadSingle();
+                var e = node!.AsArray();
+                string text = e[0]!.GetValue<string>();
+                string id = SavedActors.FromText(text) ?? text;
+                current[id] = new ObservedEntity(e[1]!.GetValue<string>(), id, e[2]!.GetValue<double>(), e[3]!.GetValue<double>(),
+                    e[4]!.GetValue<double>(), e[5]!.GetValue<float>(), e[6]!.GetValue<float>(), e[7]!.GetValue<float>(), e[8]!.GetValue<float>());
             }
-            return new(actors, movers, tracks, steps);
+            foreach (var (id, e) in current)
+            {
+                if (!Inside(e.X, e.Y, e.Z)) continue;
+                if (!index.TryGetValue(id, out int i))
+                {
+                    index[id] = i = actors.Count;
+                    actors.Add(e);
+                    var track = new List<float>((samples + 1) * 4);
+                    for (int s = 0; s < samples; s++) track.AddRange([float.NaN, 0, 0, 0]);
+                    tracks.Add(track);
+                }
+                var t = tracks[i];
+                t.AddRange([(float)e.X, (float)e.Y, (float)e.Z, e.Yaw]);
+            }
+            foreach (var t in tracks)
+                if (t.Count < (samples + 1) * 4) t.AddRange([float.NaN, 0, 0, 0]);
+
+            var changes = new List<FluidChange>();
+            foreach (var node in sample["fg"]?.AsArray() ?? [])
+            {
+                var c = node!.AsArray();
+                var cell = (c[0]!.GetValue<int>(), c[1]!.GetValue<int>(), c[2]!.GetValue<int>());
+                if (fluids.Remove(cell, out var before)) changes.Add(new(cell, before, null));
+            }
+            foreach (var node in sample["f"]?.AsArray() ?? [])
+            {
+                var f = node!.AsArray();
+                int x = f[0]!.GetValue<int>(), y = f[1]!.GetValue<int>(), z = f[2]!.GetValue<int>();
+                if (y < minY || y > maxY || !selection.Contains(x, z)) continue;
+                string kind = f[3]!.GetValue<string>() switch
+                {
+                    "minecraft:flowing_water" => "minecraft:water", "minecraft:flowing_lava" => "minecraft:lava", var k => k
+                };
+                int amount = f[5]!.GetValue<int>();
+                bool source = f[6]!.GetValue<bool>();
+                var fluid = new SavedFluid(new Voxel(x, y, z, kind), kind, source ? 0 : Math.Clamp(8 - amount, 0, 8),
+                    f[7]!.GetValue<double>(), f[8]!.GetValue<double>(), f[9]!.GetValue<double>(), f[4]!.GetValue<double>());
+                fluids.TryGetValue((x, y, z), out var old);
+                fluids[(x, y, z)] = fluid;
+                if (samples > 0) changes.Add(new((x, y, z), old, fluid));
+            }
+            if (samples == 0) firstFluids.AddRange(fluids.Values);
+            fluidSteps.Add(samples == 0 ? [] : Merge(changes));
+            samples++;
         }
-        catch (EndOfStreamException ex) { throw new InvalidDataException("生物錄製檔不完整。", ex); }
+        if (samples < 2) throw new InvalidDataException("錄製檔少於兩次取樣，可能錄製還沒開始就停止了。");
+
+        // Entities that are there all along and never move need no track.
+        var fixedOnes = new List<int>();
+        var movers = new List<int>();
+        var moverTracks = new List<float[]>();
+        for (int i = 0; i < actors.Count; i++)
+        {
+            var t = tracks[i];
+            bool still = true;
+            for (int s = 0; s < samples && still; s++)
+                still = !float.IsNaN(t[s * 4]) && t[s * 4] == t[0] && t[s * 4 + 1] == t[1] && t[s * 4 + 2] == t[2] && t[s * 4 + 3] == t[3];
+            if (still) fixedOnes.Add(i);
+            else { movers.Add(i); moverTracks.Add(t.ToArray()); }
+        }
+        return new(actors.ToArray(), fixedOnes.ToArray(), movers.ToArray(), moverTracks.ToArray(), fluidSteps.ToArray(),
+            firstFluids, sampleTicks, startTick, observers);
+    }
+
+    // A cell that left and came back within one sample is one change from what it was to what it is.
+    private static FluidChange[] Merge(List<FluidChange> changes) => changes.GroupBy(c => c.Cell)
+        .Select(g => new FluidChange(g.Key, g.First().Before, g.Last().After))
+        .Where(c => c.Before != c.After).ToArray();
+
+    /// <summary>Recordings next to the program (a <c>recordings</c> folder) or in the world folder that fit a selection.</summary>
+    public static IEnumerable<string> Candidates(string? worldFolder, string programFolder)
+    {
+        if (worldFolder is not null)
+        {
+            var beside = Path.Combine(worldFolder, FileName);
+            if (File.Exists(beside)) yield return beside;
+        }
+        var folder = Path.Combine(programFolder, "recordings");
+        if (Directory.Exists(folder))
+            foreach (var file in Directory.EnumerateFiles(folder, "*.jsonl*").Order(StringComparer.Ordinal)) yield return file;
     }
 }

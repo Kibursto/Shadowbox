@@ -89,7 +89,7 @@ public partial class VoxelPreview : Window
         // Actor id → villager appearance, and the skins/entity textures, prepared while the client JAR is open.
         var savedEntities = scene.Entities ?? [];
         var looks = savedEntities.Select((entity, index) => (entity, index)).Where(p => p.entity.Id == "minecraft:villager")
-            .ToDictionary(p => LocalSimulation.ActorId(p.entity, p.index), p => VillagerModel.Key(p.entity));
+            .ToDictionary(p => SavedActors.Id(p.entity, p.index), p => VillagerModel.Key(p.entity));
         const string defaultLook = "plains|none|1";
         var villagerSkins = new Dictionary<string, Texture2D?>();
         var blockTextures = new Dictionary<string, Texture2D>();
@@ -165,13 +165,14 @@ public partial class VoxelPreview : Window
         overlay.AddChild(actors);
         Weather.SetSurface(width, depth, top, fall);
         // Saved mobs are drawn with the same models the recording animates, standing where the save left them.
-        actors.Apply(0, LocalSimulation.SavedActors(savedEntities));
+        actors.Apply(0, SavedActors.Of(savedEntities));
 
         var labels = new Label { Text = DescribeContents(contents), MouseFilter = Control.MouseFilterEnum.Pass };
         _previewToolbar.AddChild(labels);
         var actions = new HBoxContainer();
         _previewToolbar.AddChild(actions);
-        var localButton = new Button { Text = "播放生物錄製", TooltipText = "生物的走動只錄一次，之後重複播放；程式執行時不做任何推算。" };
+        var localButton = new Button { Text = "播放伺服器錄製", Disabled = true,
+            TooltipText = "生物和液體的活動由真正的 Minecraft 伺服器錄下，Shadowbox 只負責播放，不做任何推算。" };
         _localButton = localButton;
         actions.AddChild(localButton);
         var pick = new Button { Text = "接上 Minecraft 觀測" };
@@ -287,32 +288,40 @@ public partial class VoxelPreview : Window
         ulong lastFrameTime = 0, fluidTime = 0;
         bool busy = false;
         int connection = 0;
-        // Mobs walk from a recording made once (and kept on disk); nothing is simulated while the view is open.
+        // Mobs and liquids play from a recording the real server made; nothing is simulated while the view is open.
         LifeRecording? life = null;
         long lifeStep = 0;
+        Dictionary<(int X, int Y, int Z), SavedFluid>? liveFluids = null;
+        bool fluidsDirty = false;
+        ulong fluidsDrawn = 0;
         string lifeFolder = System.IO.Path.Combine(OS.GetUserDataDir(), "life");
-        string lifePath = System.IO.Path.Combine(lifeFolder, LifeRecording.Key(contents) + ".life.gz");
-        localButton.Pressed += async () =>
+        string lifePath = System.IO.Path.Combine(lifeFolder, LifeRecording.Key(contents) + ".jsonl.gz");
+        var machineBoxes = recordings.Select(MachineReplay.Box).ToList();
+        bool InMachine(double bx, double by, double bz) => machineBoxes.Any(m =>
+            bx >= m.Min.X && bx < m.Max.X + 1 && by >= m.Min.Y && by < m.Max.Y + 1 && bz >= m.Min.Z && bz < m.Max.Z + 1);
+        string noRecording = DescribeContents(contents) + "\n這個選區還沒有伺服器錄製：生物和液體照存檔原狀靜止顯示。" +
+            "用 Shadowbox 觀測模組在伺服器上錄製後，按「載入伺服器錄製」。";
+        localButton.Pressed += () =>
         {
-            if (life is not null)
+            if (life is null) return;
+            if (timer.IsStopped())
             {
-                if (timer.IsStopped())
-                {
-                    timer.Start();
-                    localButton.Text = "暫停生物錄製";
-                    actors.SetPaused(false);
-                    _previewNotes.Text = notes + " · 播放生物錄製";
-                }
-                else
-                {
-                    timer.Stop();
-                    localButton.Text = "繼續生物錄製";
-                    actors.SetPaused(true);
-                    _previewNotes.Text = notes + " · 生物錄製已暫停";
-                }
-                return;
+                timer.Start();
+                localButton.Text = "暫停伺服器錄製";
+                actors.SetPaused(false);
+                _previewNotes.Text = notes + " · 播放伺服器錄製";
             }
+            else
+            {
+                timer.Stop();
+                localButton.Text = "繼續伺服器錄製";
+                actors.SetPaused(true);
+                _previewNotes.Text = notes + " · 伺服器錄製已暫停";
+            }
+        };
 
+        async void LoadLife(string? chosen)
+        {
             int selected = ++connection;
             timer.Stop();
             observationPath = null;
@@ -323,57 +332,99 @@ public partial class VoxelPreview : Window
             actors.ResetSamples();
             follow.Disabled = true;
             localButton.Disabled = true;
-            bool stored = System.IO.File.Exists(lifePath);
-            labels.Text = stored ? "正在讀取生物錄製…" : $"第一次開啟這個選區：正在錄製 {LifeSeconds / 60} 分鐘的生物動態（只做一次，之後直接播放）…";
+            labels.Text = chosen is null ? "正在尋找這個選區的伺服器錄製…" : "正在讀取伺服器錄製…";
             try
             {
-                var (recording, made) = await Task.Run(() =>
+                var (recording, path) = await Task.Run(() =>
                 {
-                    if (stored)
-                        try { return (LifeRecording.Read(lifePath), false); }
-                        catch (Exception ex) when (ex is IOException or InvalidDataException) { }
-                    var baked = LifeRecording.Bake(contents, LifeSeconds);
-                    try
+                    // Chosen by hand; else the copy kept from last time; else one beside the world or the program.
+                    var paths = chosen is not null ? [chosen] : new[] { lifePath }.Where(System.IO.File.Exists)
+                        .Concat(LifeRecording.Candidates(contents.Scene.Report.WorldPath, System.IO.Path.GetDirectoryName(OS.GetExecutablePath()) ?? "."));
+                    foreach (var candidate in paths)
                     {
-                        Directory.CreateDirectory(lifeFolder);
-                        baked.Write(lifePath);
+                        try
+                        {
+                            if (chosen is null && LifeRecording.Mismatch(candidate, selection) is not null) continue;
+                            return (LifeRecording.Read(candidate, selection), candidate);
+                        }
+                        catch (Exception ex) when (chosen is null && ex is IOException or InvalidDataException or UnauthorizedAccessException or InvalidOperationException) { }
                     }
-                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
-                    return (baked, true);
+                    return ((LifeRecording?)null, (string?)null);
                 });
                 if (!IsInstanceValid(this) || IsQueuedForDeletion() || selected != connection) return;
+                if (recording is null)
+                {
+                    labels.Text = noRecording;
+                    return;
+                }
+                if (path != lifePath)
+                    try
+                    {
+                        // Kept, so that the selection plays at once next time even if the file is moved.
+                        Directory.CreateDirectory(lifeFolder);
+                        System.IO.File.Copy(path!, lifePath, true);
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
                 life = recording;
                 lifeStep = 0;
                 LifeMovers = recording.MoverCount;
-                timer.WaitTime = LifeRecording.StepSeconds;
+                liveFluids = recording.Fluids.Where(f => !InMachine(f.Block.X, f.Block.Y, f.Block.Z))
+                    .ToDictionary(f => (f.Block.X, f.Block.Y, f.Block.Z));
+                fluidsDirty = true;
+                timer.WaitTime = recording.StepSeconds;
                 timer.Start();
-                localButton.Text = "暫停生物錄製";
-                localButton.TooltipText = $"錄製檔：{lifePath}\n刪除這個檔案後再按，會重新錄製。";
-                _previewNotes.Text = notes + " · 播放生物錄製";
-                // The recorder's working set (walking rules, liquid model) is garbage now.
-                if (made) Callable.From(TrimMemory).CallDeferred();
+                localButton.Disabled = false;
+                localButton.Text = "暫停伺服器錄製";
+                localButton.TooltipText = $"錄製檔：{lifePath}\n伺服器 tick {recording.StartTick:N0} 起，{recording.Seconds:0} 秒，每 {recording.SampleTicks} tick 取樣一次。";
+                _previewNotes.Text = notes + " · 播放伺服器錄製";
+                Callable.From(TrimMemory).CallDeferred();
             }
             catch (Exception ex)
             {
                 if (IsInstanceValid(this) && !IsQueuedForDeletion() && selected == connection)
-                    labels.Text = "無法準備生物錄製：" + ex.Message;
+                    labels.Text = "無法讀取伺服器錄製：" + ex.Message;
             }
-            finally
+        }
+
+        void DrawFluids()
+        {
+            fluidsDirty = false;
+            fluidsDrawn = Time.GetTicksMsec();
+            var built = SavedContentsPreview.Build(contents with
             {
-                if (IsInstanceValid(this) && !IsQueuedForDeletion() && selected == connection)
-                    localButton.Disabled = false;
+                Fluids = liveFluids!.Values.ToList(), Scene = contents.Scene with { BlockEntities = [] }
+            }, x, z, includeEntities: false, fluidSkins: fluidSkins);
+            var fresh = built.GetNode<Node3D>("SavedFluids");
+            built.RemoveChild(fresh);
+            built.Free();
+            if (visual.GetNodeOrNull<Node3D>("SavedFluids") is { } old)
+            {
+                visual.RemoveChild(old);
+                old.QueueFree();
             }
+            visual.AddChild(fresh);
+        }
+
+        var load = new Button { Text = "載入伺服器錄製", TooltipText = "選擇 Shadowbox 觀測模組在伺服器上錄下的 " + LifeRecording.FileName };
+        actions.AddChild(load);
+        var lifeDialog = new FileDialog
+        {
+            FileMode = FileDialog.FileModeEnum.OpenFile, Access = FileDialog.AccessEnum.Filesystem,
+            Filters = ["*.jsonl.gz, *.jsonl ; Shadowbox 伺服器錄製"], UseNativeDialog = true, Title = "選擇伺服器錄製檔"
         };
-        // Entering a selection brings everything with it: the mobs start walking without being asked.
-        // A moment later, so that what loading left behind has gone back to the system before the recording is made.
-        if (AutoPlayLife && savedEntities.Count > 0)
+        AddChild(lifeDialog);
+        load.Pressed += () => lifeDialog.PopupCenteredRatio(.75f);
+        lifeDialog.FileSelected += path => LoadLife(path);
+        // Entering a selection brings everything with it: the recording starts without being asked.
+        // A moment later, so that what loading left behind has gone back to the system first.
+        if (AutoPlayLife)
         {
             var soon = new Godot.Timer { WaitTime = 1, OneShot = true, Autostart = true };
             AddChild(soon);
             soon.Timeout += () =>
             {
                 soon.QueueFree();
-                if (life is null && observationPath is null && !localButton.Disabled) localButton.EmitSignal(BaseButton.SignalName.Pressed);
+                if (life is null && observationPath is null) LoadLife(null);
             };
         }
         dialog.FileSelected += path =>
@@ -381,8 +432,8 @@ public partial class VoxelPreview : Window
             observationPath = path;
             connection++;
             life = null;
-            localButton.Disabled = false;
-            localButton.Text = "播放生物錄製";
+            localButton.Disabled = true;
+            localButton.Text = "播放伺服器錄製";
             previous = fluidFrame = null;
             displayedFluids = null;
             lastFile = null;
@@ -398,15 +449,25 @@ public partial class VoxelPreview : Window
             if (life is { } playing && observationPath is null)
             {
                 var sample = playing.Sample(lifeStep);
-                actors.Apply(LifeRecording.Tick(lifeStep), sample);
+                if (machineBoxes.Count > 0) sample = sample.Where(e => !InMachine(e.X, e.Y, e.Z)).ToArray();
+                actors.Apply(playing.Tick(lifeStep), sample);
+                foreach (var (cell, now) in playing.FluidsAt(lifeStep))
+                {
+                    if (InMachine(cell.X, cell.Y, cell.Z)) continue;
+                    if (now is null) fluidsDirty |= liveFluids!.Remove(cell);
+                    else { liveFluids![cell] = now; fluidsDirty = true; }
+                }
                 lifeStep++;
+                if (fluidsDirty && Time.GetTicksMsec() - fluidsDrawn >= 1000) DrawFluids();
                 int villagers = sample.Count(e => e.Id == "minecraft:villager");
                 follow.Disabled = villagers == 0;
                 var blockEntities = scene.BlockEntities ?? [];
-                string text = $"生物錄製 {lifeStep * LifeRecording.StepSeconds % (playing.Seconds * 2):0} / {playing.Seconds * 2:0} 秒（來回播放） · " +
-                    $"會走動的生物 {playing.MoverCount:N0} · 本次移動村民 {actors.MovingVillagers:N0}\n" +
+                double cycle = playing.Seconds * 2;
+                string text = $"伺服器錄製 {lifeStep * playing.StepSeconds % cycle:0} / {cycle:0} 秒（來回播放） · " +
+                    $"會動的實體 {playing.MoverCount:N0} · 本次移動村民 {actors.MovingVillagers:N0}\n" +
                     $"實體 {sample.Length:N0}（村民 {villagers:N0}） · 方塊實體 {blockEntities.Count:N0}" +
-                    $"（箱子 {blockEntities.Count(e => SavedContentsPreview.IsChest(e.Id)):N0}） · 液體格 {contents.Fluids.Count:N0}（存檔原狀）";
+                    $"（箱子 {blockEntities.Count(e => SavedContentsPreview.IsChest(e.Id)):N0}） · 液體格 {liveFluids!.Count:N0}" +
+                    $"（伺服器錄製，變化 {playing.FluidChangeCount:N0} 次）";
                 if (labels.Text != text) labels.Text = text;
                 return;
             }
@@ -507,16 +568,14 @@ public partial class VoxelPreview : Window
     /// <summary>The memory readout at the right of the weather row.</summary>
     public MemoryMeter Memory { get; private set; } = null!;
     private Button? _localButton;
-    /// <summary>Length of the mob recording made the first time a selection is played, in seconds of game time.</summary>
-    public static int LifeSeconds { get; set; } = 300;
-    /// <summary>Start playing the mob recording as soon as a selection opens (making it first if there is none).</summary>
+    /// <summary>Look for this selection's server recording as soon as it opens, and play it if there is one.</summary>
     public static bool AutoPlayLife { get; set; } = true;
     /// <summary>Mobs that walk in the recording being played; 0 until one is.</summary>
     public int LifeMovers { get; private set; }
     /// <summary>Villagers that moved in the latest sample shown.</summary>
     public int MovingVillagers => _liveActors?.MovingVillagers ?? 0;
-    /// <summary>Presses 「播放生物錄製」, as the user would.</summary>
-    public void StartLocalSimulation() => _localButton?.EmitSignal(BaseButton.SignalName.Pressed);
+    /// <summary>Presses 「暫停／繼續伺服器錄製」, as the user would.</summary>
+    public void ToggleRecording() => _localButton?.EmitSignal(BaseButton.SignalName.Pressed);
 
     private Image? _weatherRain, _weatherSnow;
     private readonly Dictionary<string, Image> _particlePixels = new();

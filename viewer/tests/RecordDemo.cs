@@ -3,7 +3,7 @@ using Godot;
 namespace Shadowbox.Viewer;
 
 /// <summary>
-/// Drives the real desktop UI for a screen recording: opens 選區原況, starts 本機推算, orbits, then follows villagers.
+/// Drives the real desktop UI for a screen recording: opens 選區原況, plays the selection's server recording, orbits, then follows villagers.
 /// Args: world folder, client JAR ("-" for none), caption, selection "minX,minZ,maxX,maxZ[,minY,maxY]"
 /// (no Y = full height), then optionally a world focus "x,y,z" and villager UUIDs (as JSON arrays) to follow.
 /// Run with --write-movie to record; prints the status line once per second.
@@ -45,7 +45,7 @@ public partial class RecordDemo : Node
             {
                 await Frames(1);
                 preview = app.GetChildren().OfType<VoxelPreview>().FirstOrDefault();
-                start = preview is null ? null : All(preview).OfType<Button>().FirstOrDefault(b => b.Text == "播放生物錄製");
+                start = preview is null ? null : All(preview).OfType<Button>().FirstOrDefault(b => b.Text.Contains("伺服器錄製") && b.Text != "載入伺服器錄製");
             }
             if (preview is null || start is null) throw new Exception("選區原況 did not open");
             preview.Position = Vector2I.Zero;
@@ -79,8 +79,7 @@ public partial class RecordDemo : Node
             }
             Target();
             Orbit(.7f, .75f, 32);
-            await Seconds(2);
-            start.EmitSignal(Button.SignalName.Pressed);
+            await Seconds(2);   // the server recording of the selection, if any, is already playing
             for (int s = 0; s < 16; s++)
             {
                 for (int f = 0; f < 30; f++) { Target(); Orbit(Yaw() + .006f, .75f, 32); await Frames(1); }

@@ -4,7 +4,7 @@
     <RootNamespace>Shadowbox.Core</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
-    <InternalsVisibleTo Include="Shadowbox.SimulationTests" />
+    <InternalsVisibleTo Include="Shadowbox.RecordingTests" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="fNbt" Version="2.1.0" />

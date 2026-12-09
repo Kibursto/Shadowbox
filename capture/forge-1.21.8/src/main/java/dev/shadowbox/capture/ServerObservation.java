@@ -24,8 +24,19 @@ import java.util.List;
 
 @Mod.EventBusSubscriber(modid = "shadowbox_capture", value = Dist.DEDICATED_SERVER)
 public final class ServerObservation {
-    private record Point(int x, int z) {}
-    private record Settings(String dimension, List<Point> corners, int minY, int maxY, int intervalTicks) {}
+    record Point(int x, int z) {}
+    /**
+     * recordSeconds &gt; 0 also records the selection for that long into shadowbox-recording.jsonl.gz (see
+     * {@link ServerRecorder}); sampleTicks (5), observerSpacing (32, 0 = no observer players), observerHeight (20)
+     * and stopWhenDone tune it.
+     */
+    record Settings(String dimension, List<Point> corners, int minY, int maxY, int intervalTicks, int recordSeconds,
+                    int sampleTicks, int observerSpacing, int observerHeight, boolean stopWhenDone) {
+        Settings withDefaults() {
+            return new Settings(dimension, corners, minY, maxY, intervalTicks, recordSeconds, sampleTicks == 0 ? 5 : sampleTicks,
+                observerSpacing, observerHeight == 0 ? 20 : observerHeight, stopWhenDone);
+        }
+    }
     private record Chunk(int x, int z) {}
     private static final Gson JSON = new Gson();
     private static Path world;
@@ -44,6 +55,7 @@ public final class ServerObservation {
             try (var input = Files.newBufferedReader(world.resolve("shadowbox-observe.json"))) {
                 settings = JSON.fromJson(input, Settings.class);
                 validate(settings);
+                settings = settings.withDefaults();
             } catch (IOException | RuntimeException error) {
                 settings = null;
                 System.err.println("[Shadowbox] Cannot read observation settings: " + error);
@@ -63,8 +75,16 @@ public final class ServerObservation {
                 level.setChunkForced(chunk.x, chunk.z, true);
             }
             if (level.getGameTime() % settings.intervalTicks == 0) publish(level);
+            if (settings.recordSeconds > 0 && !ServerRecorder.done())
+                ServerRecorder.tick(level, world, settings, chunks.stream().map(c -> new net.minecraft.world.level.ChunkPos(c.x, c.z)).toList(),
+                    !toLoad.isEmpty(), new ServerRecorder.Area() {
+                        public boolean within(BlockPos p) { return ServerObservation.within(p); }
+                        public boolean within(int x, int z) { return ServerObservation.within(x, z); }
+                    });
         } catch (IOException | RuntimeException error) {
             System.err.println("[Shadowbox] Observation stopped: " + error);
+            error.printStackTrace();
+            ServerRecorder.abort();
             settings = null;
         }
     }
@@ -74,7 +94,9 @@ public final class ServerObservation {
             || value.corners == null || value.corners.size() != 4 || value.corners.stream().distinct().count() != 4
             || value.corners.stream().anyMatch(p -> Math.abs((long)p.x) > 30_000_000 || Math.abs((long)p.z) > 30_000_000)
             || value.minY < -2048 || value.maxY > 2047 || value.minY > value.maxY || value.intervalTicks < 5
-            || value.intervalTicks > 1200) throw new IllegalArgumentException("Invalid dimensions, limits or sampling interval.");
+            || value.intervalTicks > 1200 || value.recordSeconds < 0 || value.recordSeconds > 3600
+            || value.sampleTicks < 0 || value.sampleTicks > 200 || value.observerSpacing < 0 || value.observerSpacing > 0 && value.observerSpacing < 8
+            || value.observerHeight < 0 || value.observerHeight > 64) throw new IllegalArgumentException("Invalid dimensions, limits or sampling interval.");
     }
 
     private static List<Chunk> selectedChunks(Settings value) {
