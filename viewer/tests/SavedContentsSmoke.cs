@@ -46,6 +46,21 @@ public partial class SavedContentsSmoke : Node
             preview.SetTime(DayCycle.Midnight, false);
             foreach (int style in new[] { 1, 2, 3, 0 }) preview.SetLightStyle(style);
             Check(preview.DayNight.StyleIndex == 0 && Mathf.IsEqualApprox((float)preview.DayNight.Time, DayCycle.Midnight), "Time or style not applied");
+            Check(All(preview).OfType<Label>().Any(l => l.Text.StartsWith("你離開時是第 1 天 12:00")), "No hint about the saved time");
+            var slider = All(preview).OfType<HSlider>().Single(s => s.MaxValue == DayCycle.DayLength - 1);
+            Check(slider.Value == 0, "Time slider does not run by the clock (midnight = 00:00 at the left)");
+            preview.SetLightStyle(3);
+            Check(!slider.Editable && All(preview).OfType<Label>().Single(l => l.Text == "此風格不分日夜").Visible, "Time row not greyed out without lighting");
+            preview.SetLightStyle(0);
+            Check(slider.Editable, "Time row stays greyed out");
+            var panel = All(preview).OfType<PanelContainer>().First();
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            float open = panel.Size.Y;
+            preview.ToolbarCollapsed = true;
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            Check(panel.Size.Y < open / 3, $"Folded toolbar does not free the screen ({panel.Size.Y} of {open})");
+            preview.ToolbarCollapsed = false;
             await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
             // Saved mobs are actors (same models as the simulation); entity-rendered blocks get vanilla models.
             var actors = All(preview).OfType<ObservedActors>().Single();

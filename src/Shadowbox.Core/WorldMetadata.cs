@@ -5,6 +5,13 @@ namespace Shadowbox.Core;
 public sealed record WorldMetadata(string? Name, string? VersionName, int? DataVersion,
     long? Time, long? DayTime, DateTimeOffset? LastPlayed, bool? Raining, bool? Thundering)
 {
+    /// <summary>Where the single-player player last stood (Data.Player.Pos); null for server worlds, which keep players in playerdata.</summary>
+    public (double X, double Y, double Z)? PlayerPosition { get; init; }
+    /// <summary>The single-player player's dimension, e.g. "minecraft:overworld".</summary>
+    public string? PlayerDimension { get; init; }
+    /// <summary>The world spawn (SpawnX/SpawnZ), when present.</summary>
+    public (int X, int Z)? Spawn { get; init; }
+
     public static WorldMetadata Read(string path)
     {
         if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
@@ -32,7 +39,16 @@ public sealed record WorldMetadata(string? Name, string? VersionName, int? DataV
                     throw new InvalidDataException("LastPlayed 超出可表示的日期範圍。", ex);
                 }
             }
-            return new(
+            (double, double, double)? player = null;
+            string? playerDimension = null;
+            if (data["Player"] is NbtCompound p)
+            {
+                if (p["Pos"] is NbtList { Count: 3 } pos && pos.All(t => t is NbtDouble))
+                    player = (pos[0].DoubleValue, pos[1].DoubleValue, pos[2].DoubleValue);
+                playerDimension = (p["Dimension"] as NbtString)?.Value;
+            }
+            (int, int)? spawn = data["SpawnX"] is NbtInt sx && data["SpawnZ"] is NbtInt sz ? (sx.Value, sz.Value) : null;
+            return new WorldMetadata(
                 (data["LevelName"] as NbtString)?.Value,
                 (version?["Name"] as NbtString)?.Value,
                 (data["DataVersion"] as NbtInt)?.Value,
@@ -40,7 +56,8 @@ public sealed record WorldMetadata(string? Name, string? VersionName, int? DataV
                 (data["DayTime"] as NbtLong)?.Value,
                 date,
                 data["raining"] is NbtByte rain ? rain.Value != 0 : null,
-                data["thundering"] is NbtByte thunder ? thunder.Value != 0 : null);
+                data["thundering"] is NbtByte thunder ? thunder.Value != 0 : null)
+            { PlayerPosition = player, PlayerDimension = playerDimension, Spawn = spawn };
         }
         catch (NbtFormatException ex)
         {

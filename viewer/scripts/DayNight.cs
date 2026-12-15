@@ -93,11 +93,17 @@ public partial class DayNight : Node3D
             uniform bool disc = false;
             uniform vec4 color : source_color = vec4(1.0);
             uniform vec4 uv_rect = vec4(0.0, 0.0, 1.0, 1.0);
+            varying float above;
+            void vertex() {
+                // Below the horizon the ground would hide them in the game; here it is often open (a floating selection).
+                vec3 d = normalize((MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz - CAMERA_POSITION_WORLD);
+                above = smoothstep(-0.03, 0.06, d.y);
+            }
             void fragment() {
                 vec4 t = textured ? texture(tex, uv_rect.xy + UV * uv_rect.zw) : vec4(1.0);
                 if (disc) t.rgb *= 1.0 - smoothstep(0.38, 0.5, length(UV - 0.5));
                 ALBEDO = t.rgb * color.rgb;
-                ALPHA = color.a;
+                ALPHA = color.a * above;
             }
             """ };
         // Drawn first among see-through things (the dome writes no depth), then sun, moon and stars, then the rest.
@@ -189,6 +195,16 @@ public partial class DayNight : Node3D
         Update();
     }
 
+    /// <summary>
+    /// Applies everything again even if nothing changed here. The light uniforms are global, so another preview window
+    /// may have set them for its own time; called when this window gets the focus.
+    /// </summary>
+    public void Refresh()
+    {
+        _applied = null;
+        Update();
+    }
+
     /// <summary>Applies the current time, weather and style, if anything visible changed since last time.</summary>
     private void Update()
     {
@@ -240,9 +256,9 @@ public partial class DayNight : Node3D
             int phase = DayCycle.MoonPhase((long)_time);
             _moonMaterial.SetShaderParameter("uv_rect", new Vector4(phase % 4 * .25f, phase / 4 * .5f, .25f, .5f));
             _moonMaterial.SetShaderParameter("color", new Color(1, 1, 1, clear));
-            float stars = (float)DayCycle.StarBrightness(_time, rain);
-            _stars.Visible = stars > .001f;
-            _starMaterial.SetShaderParameter("color", new Color(1, 1, 1, stars * 1.6f));
+            float stars = (float)DayCycle.VisibleStars(_time, rain);
+            _stars.Visible = stars > .005f;
+            _starMaterial.SetShaderParameter("color", new Color(1, 1, 1, stars));
         }
         _domeMaterial.SetShaderParameter("zenith", zenith);
         _domeMaterial.SetShaderParameter("horizon", horizon);

@@ -10,6 +10,16 @@ public sealed record AreaSelection(string Dimension, Corner[] Corners, bool Full
     public int MinZ => Corners.Min(p => p.Z);
     public int MaxZ => Corners.Max(p => p.Z);
     public static int Chunk(int block) => (int)Math.Floor(block / 16d);
+    /// <summary>Chunks the selection's bounding box touches: what has to be read.</summary>
+    public long ChunkCount => (long)(Chunk(MaxX) - Chunk(MinX) + 1) * (Chunk(MaxZ) - Chunk(MinZ) + 1);
+    /// <summary>The four corners of a square of the given radius (blocks) around a point, in walking order.</summary>
+    public static Corner[] Square(int x, int z, int radius) =>
+        [new(x - radius, z - radius), new(x + radius, z - radius), new(x + radius, z + radius), new(x - radius, z + radius)];
+    /// <summary>
+    /// Rough memory of the 3D view of this many full-height chunks with the client JAR, in MB: measured 2026-12 on
+    /// software rendering as about 270 MB for the empty program plus 1.6 MB a chunk (300 chunks ≈ 750 MB, loading peaks higher).
+    /// </summary>
+    public static int EstimatedMegabytes(long chunks) => (int)Math.Round(270 + 1.6 * chunks);
     private static long Cross(Corner a, Corner b, Corner c) => ((long)b.X-a.X)*(c.Z-a.Z)-((long)b.Z-a.Z)*(c.X-a.X);
     private static bool On(Corner a, Corner b, Corner p) => Cross(a,b,p)==0 && p.X>=Math.Min(a.X,b.X) && p.X<=Math.Max(a.X,b.X) && p.Z>=Math.Min(a.Z,b.Z) && p.Z<=Math.Max(a.Z,b.Z);
     private static bool Intersects(Corner a, Corner b, Corner c, Corner d) => On(a,b,c)||On(a,b,d)||On(c,d,a)||On(c,d,b)||(Math.Sign(Cross(a,b,c))!=Math.Sign(Cross(a,b,d)) && Math.Sign(Cross(c,d,a))!=Math.Sign(Cross(c,d,b)));

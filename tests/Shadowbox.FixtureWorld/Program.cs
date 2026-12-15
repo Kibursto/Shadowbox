@@ -20,7 +20,10 @@ var level = new NbtCompound("") { new NbtCompound("Data") {
     new NbtString("LevelName", village ? "Shadowbox village fixture" : "Shadowbox fixture"), new NbtInt("DataVersion", DataVersion),
     new NbtCompound("Version") { new NbtString("Name", "1.21.8"), new NbtInt("Id", DataVersion) },
     new NbtLong("Time", 24000), new NbtLong("DayTime", 6000), new NbtLong("LastPlayed", 0),
-    new NbtByte("raining", 0), new NbtByte("thundering", 0) } };
+    new NbtByte("raining", 0), new NbtByte("thundering", 0), new NbtInt("SpawnX", 8), new NbtInt("SpawnY", 64), new NbtInt("SpawnZ", 8),
+    // A single-player world keeps its player here (main screen: 「以玩家最後位置為中心」).
+    new NbtCompound("Player") { new NbtList("Pos", new NbtTag[] { new NbtDouble(5.5), new NbtDouble(65), new NbtDouble(9.5) }),
+        new NbtString("Dimension", "minecraft:overworld") } } };
 new NbtFile(level).SaveToFile(Path.Combine(world, "level.dat"), NbtCompression.GZip);
 
 var blockEntities = new List<NbtCompound>();

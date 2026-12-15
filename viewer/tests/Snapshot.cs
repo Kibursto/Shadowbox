@@ -8,7 +8,7 @@ namespace Shadowbox.Viewer;
 /// Args: world, client JAR, selection "minX,minZ,maxX,maxZ[,minY,maxY]", output folder,
 /// then shots "name=x,y,z,yawDeg,pitchDeg,distance" (target in world coordinates). "time:ticks" (6000 = noon),
 /// "style:index" (0 原版, 1 柔和, 2 暖色夜晚, 3 不套用光照) and "weather:index" (0 clear, 1 rain, 2 thunder, 3 snow)
-/// apply to the shots after them; time stands still unless "flow" is given.
+/// apply to the shots after them; "toolbar:0" folds the toolbar, "toolbar:1" opens it; time stands still unless "flow" is given.
 /// </summary>
 public partial class Snapshot : Node
 {
@@ -35,6 +35,7 @@ public partial class Snapshot : Node
             {
                 if (shot.StartsWith("time:")) { preview.SetTime(double.Parse(shot[5..]), args.Contains("flow")); continue; }
                 if (shot.StartsWith("style:")) { preview.SetLightStyle(int.Parse(shot[6..])); continue; }
+                if (shot.StartsWith("toolbar:")) { preview.ToolbarCollapsed = shot[8..] == "0"; await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); continue; }
                 if (shot.StartsWith("weather:"))
                 {
                     preview.Weather.EaseSeconds = 0;

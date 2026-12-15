@@ -40,7 +40,7 @@ public partial class Main : Control
             margin.AddThemeConstantOverride("margin_" + side, 30);
         AddChild(margin);
         var column = new VBoxContainer();
-        column.AddThemeConstantOverride("separation", 16);
+        column.AddThemeConstantOverride("separation", 8);
         margin.AddChild(column);
         var title = new Label { Text = "Shadowbox   /   世界檔案室" };
         title.AddThemeFontSizeOverride("font_size", 32);
@@ -92,8 +92,13 @@ public partial class Main : Control
         _details = new RichTextLabel
         {
             SizeFlagsVertical = SizeFlags.ExpandFill,
+            CustomMinimumSize = new Vector2(0, 110),   // the steps must stay readable in the default 780-pixel window
             SelectionEnabled = true,
-            Text = "1. 先將世界 ZIP 解壓縮。\n\n2. 選擇裡面含有 level.dat 的資料夾。\n\n3. 依順時針或逆時針輸入四角 X、Z，設定高度，按「統計選區」。\n\n可統計選區內方塊種類與數量，並匯出含四角座標的 JSON。按「產生 3D」預覽材質與模型；或直接開啟指定區域範例。"
+            Text = "1. 先關閉 Minecraft 裡的這個世界（世界是 ZIP 的話先解壓縮）。\n" +
+                "2. 按「選擇資料夾」，選裡面有 level.dat 的世界資料夾；在「Minecraft 資源」選 1.21.8 的客戶端 JAR（通常在 %APPDATA%\\.minecraft\\versions\\1.21.8\\1.21.8.jar）。\n" +
+                "3. 決定範圍：按「以玩家最後位置為中心」或「以世界出生點為中心」自動填四角，或自己依順時針、逆時針輸入四角 X、Z。\n" +
+                "4. 按「選區原況」回到你的基地：日夜、生物、箱子和天氣都在這裡。\n" +
+                "其他功能：「統計選區」列出方塊種類與數量並可匯出 JSON；「產生 3D」只看方塊材質和模型；「指定區域範例」開啟內建的小範例。"
         };
         column.AddChild(_details);
         var bottom = new HBoxContainer();
@@ -113,7 +118,7 @@ public partial class Main : Control
         _save = new FileDialog { FileMode = FileDialog.FileModeEnum.SaveFile, Access = FileDialog.AccessEnum.Filesystem, Title = "將報告另存至世界資料夾外", UseNativeDialog = true, Filters = new[] { "*.json ; JSON 報告" } };
         AddChild(_save);
         _browse.Pressed += () => _folder.PopupCenteredRatio(0.8f);
-        _folder.DirSelected += path => { _path.Text = path; _status.Text = "已選取世界，請輸入四角後按「統計選區」。"; };
+        _folder.DirSelected += path => { _path.Text = path; _status.Text = "已選取世界。決定範圍後按「選區原況」。"; };
         var openCapture=new Button { Text="開啟遊戲擷取檔" };bottom.AddChild(openCapture);
         var captureDialog=new FileDialog { FileMode=FileDialog.FileModeEnum.OpenFile,Access=FileDialog.AccessEnum.Filesystem,UseNativeDialog=true,Filters=new[]{"*.shadowbox, *.guju ; 遊戲擷取檔"} };AddChild(captureDialog);
         openCapture.Pressed+=()=>captureDialog.PopupCenteredRatio(0.8f);
@@ -163,6 +168,23 @@ public partial class Main : Control
                 _coordinates.Add(field); row.AddChild(field);
             }
         }
+        // Most players do not know their base's coordinates without opening the game: centre on where they last stood.
+        var centre = new HBoxContainer(); centre.AddThemeConstantOverride("separation", 10); column.AddChild(centre);
+        var fromPlayer = new Button { Text = "以玩家最後位置為中心", TooltipText = "單人世界：讀取存檔裡玩家最後站的位置，填入四角。" };
+        centre.AddChild(fromPlayer);
+        var fromSpawn = new Button { Text = "以世界出生點為中心", TooltipText = "用世界出生點填入四角；伺服器世界沒有單一玩家的位置時可以用這個。" };
+        centre.AddChild(fromSpawn);
+        centre.AddChild(new Label { Text = "半徑" });
+        _radius = new LineEdit { Text = "64", CustomMinimumSize = new Vector2(80, 0) };
+        centre.AddChild(_radius);
+        centre.AddChild(new Label { Text = "格" });
+        _estimate = new Label { SizeFlagsHorizontal = SizeFlags.ExpandFill, AutowrapMode = TextServer.AutowrapMode.WordSmart };
+        centre.AddChild(_estimate);
+        fromPlayer.Pressed += () => Centre(true);
+        fromSpawn.Pressed += () => Centre(false);
+        foreach (var field in _coordinates) field.TextChanged += _ => UpdateEstimate();
+        _fullHeight.Toggled += _ => UpdateEstimate();
+        UpdateEstimate();
         var action = new HBoxContainer(); column.AddChild(action);
         action.AddChild(new Label { Text = "四角依繞行順序輸入，包含邊界；全高度：主世界 -64～319，其他 0～255。", AutowrapMode = TextServer.AutowrapMode.WordSmart, SizeFlagsHorizontal = SizeFlags.ExpandFill });
         _areaScan = new Button { Text = "統計選區", CustomMinimumSize = new Vector2(140, 44) };
@@ -176,6 +198,62 @@ public partial class Main : Control
         _contentsPreview = new Button { Text = "選區原況" };
         action.AddChild(_contentsPreview);
         _contentsPreview.Pressed += PreviewContents;
+    }
+
+    private LineEdit _radius = null!;
+    private Label _estimate = null!;
+
+    /// <summary>Fills the four corners with a square around the player's last position (single player) or the world spawn.</summary>
+    private void Centre(bool player)
+    {
+        if (_busy) return;
+        var level = System.IO.Path.Combine(_path.Text.Trim().Trim('"'), "level.dat");
+        if (!System.IO.File.Exists(level)) { _status.Text = "請先選擇世界資料夾（裡面要有 level.dat）。"; return; }
+        if (!int.TryParse(_radius.Text.Trim(), out var radius) || radius < 1 || radius > 2000) { _status.Text = "半徑請輸入 1～2000 的整數。"; return; }
+        WorldMetadata meta;
+        try { meta = WorldMetadata.Read(level); }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException) { _status.Text = "讀不到世界資訊：" + ex.Message; return; }
+        int x, z;
+        string where;
+        if (player)
+        {
+            if (meta.PlayerPosition is not { } pos)
+            {
+                _status.Text = "這個存檔裡沒有玩家位置：伺服器世界的玩家資料不存在 level.dat 裡。" +
+                    (meta.Spawn is { } s ? $"可以改按「以世界出生點為中心」（出生點 X {s.X}、Z {s.Z}）。" : "請自己輸入四角座標。");
+                return;
+            }
+            x = (int)Math.Floor(pos.X); z = (int)Math.Floor(pos.Z);
+            int dimension = meta.PlayerDimension switch { "minecraft:the_nether" => 1, "minecraft:the_end" => 2, _ => 0 };
+            _dimension.Selected = dimension;
+            where = $"玩家最後的位置（{_dimension.GetItemText(dimension)} X {x}、Z {z}）";
+        }
+        else
+        {
+            if (meta.Spawn is not { } spawn) { _status.Text = "這個存檔裡沒有世界出生點，請自己輸入四角座標。"; return; }
+            (x, z) = spawn;
+            _dimension.Selected = 0;
+            where = $"世界出生點（X {x}、Z {z}）";
+        }
+        var corners = AreaSelection.Square(x, z, radius);
+        for (int i = 0; i < 4; i++) { _coordinates[i * 2].Text = corners[i].X.ToString(); _coordinates[i * 2 + 1].Text = corners[i].Z.ToString(); }
+        UpdateEstimate();
+        _status.Text = $"已用{where}為中心、半徑 {radius} 格填入四角。按「選區原況」開啟。";
+    }
+
+    /// <summary>Chunks the selection reads and a rough memory figure, so a too-large area is noticed before loading.</summary>
+    private void UpdateEstimate()
+    {
+        if (_estimate is null) return;
+        AreaSelection selection;
+        try { selection = ReadSelection(); }
+        catch (ArgumentException) { _estimate.Text = ""; return; }
+        long chunks = selection.ChunkCount;
+        int megabytes = AreaSelection.EstimatedMegabytes(chunks);
+        bool large = chunks > 300;
+        _estimate.Text = $"約 {chunks:N0} 個區塊 · 選區原況約需 {(megabytes >= 1000 ? $"{megabytes / 1024.0:0.0} GB" : $"{megabytes:N0} MB")} 記憶體" +
+            (large ? "（超過 300 個區塊，載入會很慢，記憶體可能超過 1 GB；建議縮小範圍）" : "");
+        _estimate.Modulate = large ? new Color("ffb36b") : Colors.White;
     }
 
     private void SetAreaEnabled(bool enabled)
@@ -208,7 +286,7 @@ public partial class Main : Control
             SetAreaEnabled(false);
             _scan.Disabled = _browse.Disabled = true;
             _path.Editable = false;
-            _status.Text = "正在唯讀載入完整選區的方塊、實體與液體…";
+            _status.Text = $"正在唯讀載入選區的方塊、生物與液體（約 {selection.ChunkCount:N0} 個區塊）…";
             var contents = await Task.Run(() => SavedWorldContents.Read(path, selection));
             if (!IsInstanceValid(this) || !IsInsideTree()) return;
             window = new VoxelPreview();

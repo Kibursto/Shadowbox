@@ -49,6 +49,13 @@ public static class DayCycle
         return g * g * 0.5 * (1 - Math.Clamp(rain, 0, 1));
     }
 
+    /// <summary>
+    /// How bright the stars are drawn, 0–1: the game's star brightness, times how dark the sky already is (cubed), so
+    /// they are next to invisible while the sky is still lit at dusk and dawn and only come out once it is dark.
+    /// </summary>
+    public static double VisibleStars(double dayTime, double rain = 0) =>
+        StarBrightness(dayTime, rain) * 2 * Math.Pow(1 - SkyBrightness(dayTime), 3);
+
     /// <summary>Moon phase 0–7 (0 full moon), one per day as in the game.</summary>
     public static int MoonPhase(long dayTime) => (int)((dayTime / DayLength % 8 + 8) % 8);
 

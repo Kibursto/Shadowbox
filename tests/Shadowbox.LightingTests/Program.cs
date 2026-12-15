@@ -18,6 +18,9 @@ for (long t = DayCycle.Noon; t < DayCycle.Midnight; t += 500)
 Check(Near(DayCycle.SkyFactor(.2, flash: 1), 1) && Near(DayCycle.SkyFactor(1), 1), "lightning flash lights the sky fully");
 Check(DayCycle.StarBrightness(DayCycle.Noon) == 0 && DayCycle.StarBrightness(DayCycle.Midnight) > .4, "stars only at night");
 Check(DayCycle.StarBrightness(DayCycle.Midnight, rain: 1) == 0, "rain hides the stars");
+Check(DayCycle.VisibleStars(12500) < .03 && DayCycle.VisibleStars(23500) < .03, "stars are next to invisible at dusk and dawn");
+Check(DayCycle.VisibleStars(DayCycle.Midnight) > .99 && DayCycle.VisibleStars(DayCycle.Noon) == 0, "stars full at midnight, none at noon");
+Check(DayCycle.VisibleStars(13000) < DayCycle.VisibleStars(13500), "stars come out as the sky darkens");
 Check(DayCycle.SunsetGlow(DayCycle.Noon) is null && DayCycle.SunsetGlow(DayCycle.Sunset) is { A: > .3 }, "sunset glow");
 Check(DayCycle.SunDirection(DayCycle.Sunrise + 300).X > .9 && DayCycle.SunDirection(DayCycle.Sunset - 300).X < -.9, "sun rises east, sets west");
 Check(DayCycle.MoonPhase(0) == 0 && DayCycle.MoonPhase(24000 * 9 + 5) == 1 && DayCycle.MoonPhase(24000 * 8 + 100) == 0, "moon phase per day");
@@ -87,7 +90,33 @@ try
     Check(contents.Fluids.Count == 0, "fixture has no fluids");
 }
 finally { Directory.Delete(world, true); }
-Console.WriteLine($"PASS: {passed} checks — day cycle, lightmap, styles, face light, emission, stored light lookup");
+
+// Where to centre a selection: the single-player position, else the world spawn.
+var levelFolder = Directory.CreateTempSubdirectory("shadowbox-level-").FullName;
+try
+{
+    string level = Path.Combine(levelFolder, "level.dat");
+    void Level(params NbtTag[] tags) => new NbtFile(new NbtCompound("") { new NbtCompound("Data", tags) }).SaveToFile(level, NbtCompression.GZip);
+    Level(new NbtLong("DayTime", 30000), new NbtInt("SpawnX", -12), new NbtInt("SpawnZ", 40),
+        new NbtCompound("Player") { new NbtList("Pos", new NbtTag[] { new NbtDouble(100.5), new NbtDouble(64), new NbtDouble(-200.25) }),
+            new NbtString("Dimension", "minecraft:overworld") });
+    var meta = WorldMetadata.Read(level);
+    Check(meta.PlayerPosition == (100.5, 64, -200.25) && meta.PlayerDimension == "minecraft:overworld", "single-player position is read");
+    Check(meta.Spawn == (-12, 40) && meta.DayTime == 30000, "world spawn is read");
+    Level(new NbtInt("SpawnX", 7), new NbtInt("SpawnZ", 8));
+    meta = WorldMetadata.Read(level);
+    Check(meta.PlayerPosition is null && meta.Spawn == (7, 8), "a server world has no player position");
+    var square = new AreaSelection("overworld", AreaSelection.Square(100, -200, 64), true, 0, 0);
+    square.Validate();
+    Check(square.MinX == 36 && square.MaxX == 164 && square.MinZ == -264 && square.MaxZ == -136, "square around a point");
+    Check(new AreaSelection("overworld", AreaSelection.Square(655, -574, 144), true, 0, 0).ChunkCount ==
+        (long)(AreaSelection.Chunk(799) - AreaSelection.Chunk(511) + 1) * (AreaSelection.Chunk(-430) - AreaSelection.Chunk(-718) + 1), "chunk count of the bounding box");
+    Check(new AreaSelection("overworld", [new(511, -688), new(800, -688), new(800, -461), new(511, -461)], true, 0, 0).ChunkCount == 300,
+        "the 300-chunk test area counts 300");
+    Check(AreaSelection.EstimatedMegabytes(300) is > 700 and < 800, "estimate matches the measured 300-chunk area");
+}
+finally { Directory.Delete(levelFolder, true); }
+Console.WriteLine($"PASS: {passed} checks — day cycle, lightmap, styles, face light, emission, stored light lookup, area helpers");
 
 void WriteChunk()
 {
