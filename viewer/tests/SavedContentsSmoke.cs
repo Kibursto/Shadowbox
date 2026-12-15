@@ -118,6 +118,9 @@ public partial class SavedContentsSmoke : Node
             var surfaceTarget = (Vector3)typeof(VoxelPreview).GetField("_surfaceTarget", flags)!.GetValue(preview)!;
             float farYaw = (float)typeof(VoxelPreview).GetField("_yaw", flags)!.GetValue(preview)!, farPitch = .6f;
             var towardCamera = new Vector3(Mathf.Sin(farYaw) * Mathf.Cos(farPitch), Mathf.Sin(farPitch), Mathf.Cos(farYaw) * Mathf.Cos(farPitch));
+            var targetField = typeof(VoxelPreview).GetField("_target", flags)!;
+            var savedView = ((Vector3)targetField.GetValue(preview)!, farYaw, (float)typeof(VoxelPreview).GetField("_pitch", flags)!.GetValue(preview)!,
+                (float)distanceField.GetValue(preview)!);
             preview.View(surfaceTarget + towardCamera * 140, farYaw, farPitch, 10);
             preview.DayNight.ViewDistance = 10;
             var farHazy = await Centre(10);
@@ -126,6 +129,8 @@ public partial class SavedContentsSmoke : Node
             preview.SetEffects(preview.DayNight.Effects with { Haze = true });
             float farChange = Math.Max(Math.Abs(farHazy.R - farClear.R), Math.Max(Math.Abs(farHazy.G - farClear.G), Math.Abs(farHazy.B - farClear.B)));
             Check(farChange >= 6 / 255f, $"The haze does not show beyond the target ({farHazy} vs {farClear})");
+            preview.View(savedView.Item1, savedView.Item2, savedView.Item3, savedView.Item4);   // back on the selection: later checks need it in view
+            preview.DayNight.ViewDistance = savedView.Item4;
             // Rain eases in over the haze: on its first frame the haze is fading, not gone.
             preview.Weather.EaseSeconds = 5;
             preview.SetWeather(WeatherKind.Rain);
@@ -144,6 +149,16 @@ public partial class SavedContentsSmoke : Node
             preview.SetWeather(WeatherKind.Rain);
             preview.Weather.Settle();
             Check(preview.Weather.Showing == WeatherKind.Rain && preview.Weather.Level == 1 && preview.Weather.SnowAmount == 0, "Settle does not jump to the weather");
+            // Steady rain at half strength gets its full fog with the haze on, the same as with it off.
+            preview.SetWeather(WeatherKind.Rain, .5f);
+            preview.Weather.Settle();
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            float halfRainFog = environment.FogDensity;
+            preview.SetEffects(preview.DayNight.Effects with { Haze = false });
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            Check(environment.FogMode == Godot.Environment.FogModeEnum.Exponential && Mathf.IsEqualApprox(halfRainFog, environment.FogDensity, 1e-6f) &&
+                Mathf.IsEqualApprox(halfRainFog, .0035f * .5f, 1e-5f), $"Steady 50 % rain loses fog with the haze on ({halfRainFog} vs {environment.FogDensity})");
+            preview.SetEffects(preview.DayNight.Effects with { Haze = true });
             preview.SetWeather(WeatherKind.Clear);
             preview.Weather.Settle();
             await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);

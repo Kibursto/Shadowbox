@@ -216,7 +216,7 @@ public partial class Weather : Node3D
         Splashes(dt);
     }
 
-    /// <summary>Weather level at which the haze has faded out and the weather's own fog starts.</summary>
+    /// <summary>Ease progress (level ÷ strength) at which the haze has faded out and the weather's own fog starts.</summary>
     internal const float HazeHandover = .25f;
 
     private void Apply()
@@ -232,11 +232,14 @@ public partial class Weather : Node3D
         }
         float weatherFog = .0035f * _level * (1 + _snow) * (1 + _storm * .5f);
         bool hazy = Haze.Amount > .001f && ExtraFog <= 0;
-        if (!hazy || _level >= HazeHandover)
+        // How far the weather has eased in or out (0–1), whatever the strength slider says: steady rain at any
+        // strength is past the hand-over and gets its full fog.
+        float progress = Strength > .001f ? Math.Min(_level / Strength, 1) : 1;
+        if (!hazy || progress >= HazeHandover)
         {
             // Rain, snow and the style's own fog: exponential, as before. With the haze on, the weather's fog grows
             // from nothing after the hand-over, so neither fog jumps.
-            if (hazy) weatherFog *= (_level - HazeHandover) / (1 - HazeHandover);
+            if (hazy) weatherFog *= (progress - HazeHandover) / (1 - HazeHandover);
             _environment!.FogMode = Godot.Environment.FogModeEnum.Exponential;
             _environment.FogEnabled = weatherFog > 0 || ExtraFog > 0;
             _environment.FogDensity = weatherFog + ExtraFog;
@@ -246,7 +249,7 @@ public partial class Weather : Node3D
             // The haze, fading out while rain or snow eases in (one Environment has one kind of fog).
             _environment!.FogMode = Godot.Environment.FogModeEnum.Depth;
             _environment.FogEnabled = true;
-            _environment.FogDensity = Haze.Amount * (1 - _level / HazeHandover);   // depth mode: the most fog, at the end
+            _environment.FogDensity = Haze.Amount * (1 - progress / HazeHandover);   // depth mode: the most fog, at the end
             _environment.FogDepthBegin = Haze.Begin;
             _environment.FogDepthEnd = Haze.End;
             _environment.FogDepthCurve = 1;
