@@ -158,11 +158,13 @@ Check(ShadowSettings.For(ShadowQuality.Low).MaxDistance < medium.MaxDistance && 
     "reach limits grow with quality");
 foreach (var look in new[] { ShaderLook.Balanced, ShaderLook.Cinematic })
     foreach (var t in new[] { DayCycle.Sunrise + 300.0, DayCycle.Noon, DayCycle.Sunset - 300.0 })
-    {
-        double density = SunLight.Haze(t, 0, look.HazeDensity, 304);
-        Check(1 - Math.Exp(-density * 304) <= SunLight.HazeAtTarget + 1e-9, $"haze leaves the target clear at 304 blocks ({look.Tonemap}, {t})");
-        Check(SunLight.Haze(t, 0, look.HazeDensity, 10) == SunLight.Haze(t, 0, look.HazeDensity), "close up the haze is the style's own");
-    }
+        foreach (var view in new[] { 20.0, 304 })
+        {
+            var fog = SunLight.HazeFog(t, 0, look.HazeDensity, view);
+            Check(fog.Begin > view * 1.1 && fog.End > fog.Begin && fog.Amount is > 0 and <= .6, $"haze starts behind the target ({look.Tonemap}, {t}, {view})");
+            Check(SunLight.HazeFog(t, 1, look.HazeDensity, view).Amount == 0, "no haze in rain");
+        }
+Check(SunLight.HazeFog(DayCycle.Sunrise + 300, 0, .001, 50).Amount > SunLight.HazeFog(DayCycle.Noon, 0, .001, 50).Amount, "thicker haze at dawn");
 Check(ShaderLook.Balanced.ShadowDepth >= .65 && ShaderLook.Cinematic.ShadowDepth >= .75 && ShaderLook.Cinematic.HazeDensity < .0018,
     "deeper shadows, thinner cinematic haze");
 Check(Gpu.Classify("llvmpipe (LLVM 15.0.6, 256 bits)", 0) == GpuClass.Software && Gpu.Classify("SwiftShader Device", 0) == GpuClass.Software &&
@@ -177,10 +179,11 @@ Check(LightPreferences.Parse(prefs.Format()) == prefs && LightPreferences.Parse(
     LightPreferences.Parse("style=99;fx=bogus") == LightPreferences.Default && LightPreferences.Parse("garbage") == LightPreferences.Default,
     "remembered 光影 choice round trip, bad text gives the default");
 Check(prefs.Restore(GpuClass.Dedicated) == (prefs, false) && prefs.Restore(GpuClass.Unknown) == (prefs, false) &&
-    prefs.Restore(GpuClass.Software) == (LightPreferences.Default, true) &&
-    new LightPreferences(0, ShaderEffects.None with { Shadows = true }).Restore(GpuClass.Integrated).FellBack &&
+    prefs.Restore(GpuClass.Integrated) == (prefs, false) && prefs.Restore(GpuClass.Software) == (LightPreferences.Default, true) &&
+    new LightPreferences(0, ShaderEffects.None with { Shadows = true }).Restore(GpuClass.Software).FellBack &&
+    !new LightPreferences(4, ShaderEffects.None with { Water = true, Waving = true }).Restore(GpuClass.Software).FellBack &&
     new LightPreferences(1, ShaderEffects.None).Restore(GpuClass.Software) == (new LightPreferences(1, ShaderEffects.None), false),
-    "high quality is not restored on slow graphics");
+    "heavy effects are not restored under software rendering; integrated graphics and cheap effects are");
 
 // Face light choice.
 Check(BlockLighting.Pack(15, 3) == 0xF3 && BlockLighting.Sky(0xF3) == 15 && BlockLighting.Block(0xF3) == 3, "packing");

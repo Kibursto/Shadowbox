@@ -24,6 +24,8 @@ public partial class Snapshot : Node
                 b.Length == 4, b.Length == 4 ? 0 : b[4], b.Length == 4 ? 0 : b[5]);
             var contents = SavedWorldContents.Read(args[0], selection);
             VoxelPreview.AutoPlayLife = false;   // stills and checks need the mobs where the save left them
+            // "prefs:<file>": open with a remembered 「光影」 choice read from that file (it may be rewritten), as a real run.
+            if (args.FirstOrDefault(x => x.StartsWith("prefs:")) is { } prefs) VoxelPreview.LightPreferencesPath = prefs[6..];
             var preview = new VoxelPreview();
             AddChild(preview);
             preview.OpenSavedContents(contents, args[1]);
@@ -35,6 +37,7 @@ public partial class Snapshot : Node
             const BindingFlags flags = BindingFlags.NonPublic | BindingFlags.Instance;
             foreach (var shot in args.Skip(4))
             {
+                if (shot.StartsWith("prefs:")) continue;
                 if (shot.StartsWith("time:")) { preview.SetTime(double.Parse(shot[5..]), args.Contains("flow")); continue; }
                 if (shot.StartsWith("style:")) { preview.SetLightStyle(int.Parse(shot[6..])); continue; }
                 if (shot.StartsWith("fx:")) { preview.SetEffects(preview.DayNight.Effects.With(shot[3..])); continue; }

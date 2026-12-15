@@ -58,20 +58,28 @@ public partial class DayNight : Node3D
 
     /// <summary>
     /// Index into <see cref="LightStyle.All"/>: 0 原版, 1 柔和, 2 暖色夜晚, 3 不套用光照, 4 高品質, 5 高品質・電影感.
-    /// Choosing a lit style after another lit one also sets <see cref="Effects"/> to that style's own (none for 原版,
-    /// 柔和 and 暖色夜晚). Going to or from 「不套用光照」 keeps the switches as they were (they only stop applying).
+    /// Choosing a style sets <see cref="Effects"/> to that style's own (none for 原版, 柔和 and 暖色夜晚), with one
+    /// exception: under 「不套用光照」 the switches are kept (they only stop applying), and going back to the style used
+    /// before it brings them back as they were.
     /// </summary>
     public int StyleIndex
     {
         get => _styleIndex;
         set
         {
+            int previous = _styleIndex;
             bool wasLit = Style.Enabled;
             _styleIndex = Math.Clamp(value, 0, LightStyle.All.Count - 1);
-            if (wasLit && Style.Enabled) _effects = Style.Effects ?? ShaderEffects.None;
+            if (!Style.Enabled)
+            {
+                if (wasLit) _styleBeforeOff = previous;
+            }
+            else if (wasLit || _styleIndex != _styleBeforeOff)
+                _effects = Style.Effects ?? ShaderEffects.None;
             Update();
         }
     }
+    private int _styleBeforeOff = -1;
 
     /// <summary>
     /// Camera distance to the point it looks at, in blocks: the haze is kept thin in front of that point, and the
@@ -303,8 +311,10 @@ public partial class DayNight : Node3D
         _weather.LightmapHandlesRain = style.Enabled;
         var look = style.Look;
         double tilt = look?.SunTilt ?? (fx.Shadows ? 25 : 0);
-        // The haze is capped by the camera distance, so what the camera looks at stays clear.
-        _weather.ExtraFog = (float)(style.Fog + (fx.Haze ? SunLight.Haze(_time, rain, look?.HazeDensity ?? ShaderLook.PlainHazeDensity, _viewDistance) : 0));
+        // The haze starts behind what the camera looks at, so that stays clear.
+        _weather.ExtraFog = (float)style.Fog;
+        var haze = fx.Haze ? SunLight.HazeFog(_time, rain, look?.HazeDensity ?? ShaderLook.PlainHazeDensity, _viewDistance) : (0, 0, 0);
+        _weather.Haze = ((float)haze.Begin, (float)haze.End, (float)haze.Amount);
 
         var sky = _weather.Sky;   // the weather's daytime horizon colour
         Color horizon, zenith;

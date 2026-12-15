@@ -79,21 +79,51 @@ public partial class SavedContentsSmoke : Node
             foreach (var t in new[] { DayCycle.Sunset - 200.0, DayCycle.Sunset + 400, DayCycle.Midnight, 23200, 23900, DayCycle.Noon })
                 preview.SetTime(t, false);
             Check(DayNight.AtlasChanges == atlas, $"The shadow map was resized over a day ({DayNight.AtlasChanges - atlas} times)");
-            // At the default camera distance of a medium area (about 300 blocks) the haze leaves the selection clear,
-            // and the effects say that shadows need the camera closer.
-            var distanceField = typeof(VoxelPreview).GetField("_distance", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+            // The haze leaves what the camera looks at clear: at the default camera and at the default distance of a
+            // medium area (about 300 blocks), the centre of the picture is the same with and without it (within 5 %),
+            // for both high-quality styles. Measured on the rendered frame, not the fog settings.
+            var flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+            var distanceField = typeof(VoxelPreview).GetField("_distance", flags)!;
+            var updateCamera = typeof(VoxelPreview).GetMethod("UpdateCamera", flags)!;
+            float defaultDistance = (float)typeof(VoxelPreview).GetField("_surfaceDistance", flags)!.GetValue(preview)!;
+            async Task<Color> Centre(float distance)
+            {
+                distanceField.SetValue(preview, distance);
+                updateCamera.Invoke(preview, null);
+                for (int i = 0; i < 4; i++) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                var image = preview.GetTexture().GetImage();
+                int cx = image.GetWidth() / 2, cy = image.GetHeight() / 2, half = 4;
+                float r = 0, g = 0, b = 0; int n = 0;
+                for (int y = cy - half; y < cy + half; y++)
+                    for (int x = cx - half; x < cx + half; x++) { var c = image.GetPixel(x, y); r += c.R; g += c.G; b += c.B; n++; }
+                return new Color(r / n, g / n, b / n);
+            }
+            foreach (int style in new[] { 4, 5 })
+            {
+                preview.SetLightStyle(style);
+                foreach (float distance in new[] { defaultDistance, 304f })
+                {
+                    var hazy = await Centre(distance);
+                    preview.SetEffects(preview.DayNight.Effects with { Haze = false });
+                    var clear = await Centre(distance);
+                    preview.SetEffects(preview.DayNight.Effects with { Haze = true });
+                    Check(Math.Abs(hazy.R - clear.R) <= Math.Max(.05f * clear.R, 3 / 255f) && Math.Abs(hazy.G - clear.G) <= Math.Max(.05f * clear.G, 3 / 255f) &&
+                        Math.Abs(hazy.B - clear.B) <= Math.Max(.05f * clear.B, 3 / 255f),
+                        $"Haze tints what the camera looks at ({LightStyle.All[style].Name}, {distance:0} blocks: {hazy} vs {clear})");
+                }
+            }
+            preview.SetLightStyle(4);
+            // The effects say that shadows do not reach far: at 304 blocks, not at 40.
             distanceField.SetValue(preview, 304f);
             preview.DayNight.ViewDistance = 304;
-            Check(preview.Weather.ExtraFog * 304 <= -Math.Log(1 - SunLight.HazeAtTarget) + 1e-4,
-                $"Haze hides the selection at 304 blocks (fog density {preview.Weather.ExtraFog})");
             Check(!preview.DayNight.ShadowsReachView, "Shadows claim to reach 304 blocks at 中");
             await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
             var labels = All(preview).OfType<Label>().ToList();
-            Check(labels.Any(l => l.Visible && l.Text.Contains("靠近一點")), "No 「靠近一點」 note with the camera far away");
+            Check(labels.Any(l => l.Text.Contains("遠處沒有陰影")), "No 「遠處沒有陰影」 note with the camera far away");
             distanceField.SetValue(preview, 40f);
             preview.DayNight.ViewDistance = 40;
             await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
-            Check(preview.DayNight.ShadowsReachView && !labels.Any(l => l.Visible && l.Text.Contains("靠近一點")), "「靠近一點」 stays with the camera close");
+            Check(preview.DayNight.ShadowsReachView && !labels.Any(l => l.Text.Contains("遠處沒有陰影")), "「遠處沒有陰影」 stays with the camera close");
             var lit = SceneShaders(preview);
             Check(lit.Count == blockShaders.Count && lit.All(sh => sh.Code.Contains("void light()")), "Shadows do not switch to the lit shader variants");
             boxes["陰影"].ButtonPressed = false;
@@ -106,11 +136,16 @@ public partial class SavedContentsSmoke : Node
             Check(boxes["水面"].ButtonPressed && boxes["水面"].Disabled, "不套用光照 clears the switches instead of greying them");
             var qualityLabel = All(preview).OfType<Label>().Single(l => l.Text == "陰影品質");
             Check(qualityLabel.Modulate.A < 1, "「陰影品質」 is not greyed under 不套用光照");
-            preview.SetLightStyle(0);
-            Check(!boxes["陰影"].Disabled && boxes["水面"].ButtonPressed && !preview.DayNight.CastsShadows && !environment.GlowEnabled,
-                "Back from 不套用光照 does not keep the switches");
+            // Back to the style used before 不套用光照: its switches as they were; another style: that style's own.
+            preview.SetLightStyle(4);
+            Check(!boxes["陰影"].Disabled && boxes["水面"].ButtonPressed && !boxes["泛光"].ButtonPressed && !preview.DayNight.CastsShadows &&
+                styleMenu.Text.Contains("自訂"), "Back from 不套用光照 does not restore the switches of before");
             preview.SetLightStyle(1);
             Check(!boxes["水面"].ButtonPressed && !styleMenu.Text.Contains("自訂"), "Another lit style does not reset the switches");
+            preview.SetLightStyle(0);
+            preview.SetLightStyle(3);
+            preview.SetLightStyle(4);
+            Check(preview.DayNight.Effects == ShaderEffects.All && !styleMenu.Text.Contains("自訂"), "原版 → 不套用光照 → 高品質 does not turn all effects on");
             preview.SetLightStyle(0);
             preview.SetEffects(ShaderEffects.None with { Shadows = true });
             Check(preview.DayNight.CastsShadows && boxes["陰影"].ButtonPressed, "Shadows cannot be added to 原版");
@@ -163,7 +198,26 @@ public partial class SavedContentsSmoke : Node
                 Check(panel.GetGlobalRect().End.X <= 700 && fold.GetGlobalRect().End.X <= 700 && fold.GetGlobalRect().Position.X >= 0,
                     $"Toolbar wider than a 700-pixel window (folded {folded}: panel ends at {panel.GetGlobalRect().End.X}, button at {fold.GetGlobalRect().End.X})");
             }
+            // The same with the 「光影效果」 row open, under 高品質 and 高品質・自訂, with the longest notes
+            // (software rendering, camera beyond the shadows).
             preview.ToolbarCollapsed = false;
+            var effectsButton = All(preview).OfType<Button>().Single(b => b.Text.StartsWith("光影效果"));
+            var gpu = VoxelPreview.Gpu;
+            VoxelPreview.Gpu = GpuClass.Software;
+            effectsButton.EmitSignal(BaseButton.SignalName.Pressed);
+            distanceField.SetValue(preview, 304f);
+            foreach (var custom in new[] { false, true })
+            {
+                preview.SetLightStyle(4);
+                if (custom) preview.SetEffects(preview.DayNight.Effects with { Bloom = false });
+                for (int i = 0; i < 4; i++) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                var widest = All(preview).OfType<Control>().Where(c => c.IsVisibleInTree()).Max(c => c.GetGlobalRect().End.X);
+                Check(panel.GetGlobalRect().End.X <= 700 && widest <= 700,
+                    $"Toolbar wider than a 700-pixel window with the effects open ({(custom ? "自訂" : "高品質")}: panel {panel.GetGlobalRect().End.X}, widest {widest})");
+            }
+            effectsButton.EmitSignal(BaseButton.SignalName.Pressed);
+            VoxelPreview.Gpu = gpu;
+            preview.SetLightStyle(0);
             await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
             float narrow = panel.Size.Y;
             preview.Size = size;

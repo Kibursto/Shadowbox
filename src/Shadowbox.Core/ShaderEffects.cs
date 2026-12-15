@@ -190,22 +190,27 @@ public static class SunLight
     /// Haze density added to the fog, per block: thickest around sunrise and sunset, thinner at noon and at night,
     /// none in rain (the rain's own fog takes over).
     /// </summary>
-    /// <remarks>
-    /// With <paramref name="viewDistance"/> (camera to the point it looks at, in blocks) the density is capped so the
-    /// haze in front of that point stays at most <see cref="HazeAtTarget"/> (exponential fog): what you look at stays
-    /// clear however far the camera is, and only the land beyond it fades.
-    /// </remarks>
-    public static double Haze(double dayTime, double rain, double density, double viewDistance = 0)
+    public static double Haze(double dayTime, double rain, double density)
     {
         var (_, y, _) = DayCycle.SunDirection(dayTime);
         double twilight = 1 - Smooth(.08, .45, Math.Abs(y));
-        double haze = density * (.45 + .55 * twilight) * (1 - Math.Clamp(rain, 0, 1));
-        if (viewDistance > 0) haze = Math.Min(haze, -Math.Log(1 - HazeAtTarget) / viewDistance);
-        return haze;
+        return density * (.45 + .55 * twilight) * (1 - Math.Clamp(rain, 0, 1));
     }
 
-    /// <summary>Most haze (0–1, exponential fog) between the camera and the point it looks at.</summary>
-    public const double HazeAtTarget = .08;
+    /// <summary>
+    /// The haze as a depth fog that starts just behind the point the camera looks at (<paramref name="viewDistance"/>
+    /// blocks away) and reaches <c>Amount</c> (0–1) at <c>End</c>. What the camera looks at stays entirely clear: an
+    /// exponential fog, even capped to a few percent there, visibly tints dark colours, because Godot mixes the fog
+    /// colour in linear light (measured: 8 % turned a blue channel of 60 into about 100).
+    /// </summary>
+    public static (double Begin, double End, double Amount) HazeFog(double dayTime, double rain, double density, double viewDistance)
+    {
+        double begin = Math.Max(viewDistance, 1) * 1.15 + 8;
+        return (begin, begin + HazeReach, Math.Clamp(Haze(dayTime, rain, density) * HazeScale, 0, .6));
+    }
+
+    /// <summary>Blocks over which the haze builds up behind the target, and density → most haze.</summary>
+    public const double HazeReach = 480, HazeScale = 400;
 
     /// <summary>
     /// Strength of the sun shafts in the sky, 0–1: strongest when the sun is low, gone below the horizon and in rain.
@@ -335,7 +340,7 @@ public static class Gpu
         return GpuClass.Unknown;
     }
 
-    /// <summary>Whether the 「光影效果」 are likely slow here (software rendering or integrated graphics).</summary>
+    /// <summary>Whether the 「光影效果」 are likely slow here (software rendering or integrated graphics): warn.</summary>
     public static bool LikelySlow(GpuClass gpu) => gpu is GpuClass.Software or GpuClass.Integrated;
 }
 
@@ -370,12 +375,13 @@ public sealed record LightPreferences(int Style, ShaderEffects Effects)
     }
 
     /// <summary>
-    /// What to apply at start: the remembered choice, except that a high-quality style or any effect is not restored
-    /// on likely slow graphics (then 原版 without effects, and <c>FellBack</c> says to tell the user once).
+    /// What to apply at start: the remembered choice, except that heavy effects (shadows or glow) are not restored
+    /// under software rendering (then 原版 without effects, and <c>FellBack</c> says to tell the user). Integrated
+    /// graphics keep the choice (only warned), and cheap effects alone (water, waving, shafts, haze) are restored.
     /// </summary>
     public (LightPreferences Applied, bool FellBack) Restore(GpuClass gpu)
     {
-        bool heavy = LightStyle.All[Style].Effects is not null || Effects.Any;
-        return heavy && Gpu.LikelySlow(gpu) ? (Default, true) : (this, false);
+        bool heavy = Effects.Shadows || Effects.Bloom;
+        return heavy && gpu == GpuClass.Software ? (Default, true) : (this, false);
     }
 }

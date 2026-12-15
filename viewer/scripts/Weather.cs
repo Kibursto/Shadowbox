@@ -53,6 +53,12 @@ public partial class Weather : Node3D
     internal bool LightmapHandlesRain { get; set; }
     /// <summary>Fog of the 「光影」 style, added to the weather's.</summary>
     internal float ExtraFog { get; set; }
+
+    /// <summary>
+    /// The 「薄霧」 haze as a depth fog (begin and end in blocks from the camera, most fog 0–1), used while there is no
+    /// weather or style fog; it starts behind what the camera looks at, so that stays clear.
+    /// </summary>
+    internal (float Begin, float End, float Amount) Haze { get; set; }
     /// <summary>
     /// Colour grade of a high-quality 「光影」 style (brightness, contrast, saturation), combined with the weather's own
     /// adjustment; null for the other styles.
@@ -200,8 +206,22 @@ public partial class Weather : Node3D
             _environment!.BackgroundColor = sky.Lerp(new Color("e8ecff"), flash * .7f);
             _environment.FogLightColor = _environment.BackgroundColor;
         }
-        _environment!.FogEnabled = _level > .001f || ExtraFog > 0;
-        _environment.FogDensity = .0035f * _level * (1 + _snow) * (1 + _storm * .5f) + ExtraFog;
+        if (_level > .001f || ExtraFog > 0 || Haze.Amount <= .001f)
+        {
+            // Rain, snow and the style's own fog: exponential, as before (the haze then gives way to them).
+            _environment!.FogMode = Godot.Environment.FogModeEnum.Exponential;
+            _environment.FogEnabled = _level > .001f || ExtraFog > 0;
+            _environment.FogDensity = .0035f * _level * (1 + _snow) * (1 + _storm * .5f) + ExtraFog;
+        }
+        else
+        {
+            _environment!.FogMode = Godot.Environment.FogModeEnum.Depth;
+            _environment.FogEnabled = true;
+            _environment.FogDensity = Haze.Amount;   // depth mode: the most fog, reached at the end distance
+            _environment.FogDepthBegin = Haze.Begin;
+            _environment.FogDepthEnd = Haze.End;
+            _environment.FogDepthCurve = 1;
+        }
         // With lighting on, rain and thunder already take light away through the lightmap, as in the game.
         float darker = LightmapHandlesRain ? 0 : .2f * _level * (1 - _snow * .6f) + .1f * _storm * _level;
         var grade = Grade ?? (1, 1, 1);
