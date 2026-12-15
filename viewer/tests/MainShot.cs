@@ -35,7 +35,7 @@ public partial class MainShot : Node
                 GD.Print("SPAWN " + status.Text);
                 if (meta.Spawn is { } spawn && fields[0].Text != (spawn.X - 64).ToString()) throw new Exception("Spawn was not filled in");
             }
-            var estimate = nodes.OfType<Label>().Single(l => l.Text.Contains("區塊，記憶體約"));
+            var estimate = nodes.OfType<Label>().Single(l => l.Text.Contains("區塊，開啟後整個程式約"));
             if (estimate.Text.Contains("建議縮小")) throw new Exception("A 64-block radius must not warn: " + estimate.Text);
             GD.Print("ESTIMATE " + estimate.Text);
             fields[0].Text = "-1000";   // a large area must warn

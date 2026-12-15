@@ -813,6 +813,8 @@ public partial class VoxelPreview : Window
         _speed.Disabled = !lit || !DayNight.Flowing;
         _clock.Visible = lit;
         _noDayNight.Visible = !lit;
+        // The start hint suggests the time buttons; with them greyed out it would only confuse.
+        if (!lit && _timeHint is not null) _timeHint.Visible = false;
     }
 
     /// <summary>Sets the time of day (ticks, 6000 = noon), whether it flows and how fast, as the 「時間」 row does.</summary>
@@ -1067,6 +1069,8 @@ public partial class VoxelPreview : Window
         var clockGroup=new HBoxContainer();timeRow.AddChild(clockGroup);
         _timeSlider=new HSlider { MinValue=0,MaxValue=DayCycle.DayLength-1,Step=10,Value=SliderValue(DayNight.Time),CustomMinimumSize=new Vector2(180,0),SizeFlagsVertical=Control.SizeFlags.ShrinkCenter,
             TooltipText="拖曳調整時間：最左邊 00:00，中間 12:00，最右邊 24:00。" };
+        // A visible track even near 00:00, where the filled part is next to nothing.
+        _timeSlider.AddThemeStyleboxOverride("slider",new StyleBoxFlat { BgColor=new Color(1,1,1,.35f),ContentMarginTop=3,ContentMarginBottom=3,CornerRadiusTopLeft=2,CornerRadiusTopRight=2,CornerRadiusBottomLeft=2,CornerRadiusBottomRight=2 });
         clockGroup.AddChild(_timeSlider);
         _clock=new Label { Text=DayCycle.Clock(DayNight.Time),CustomMinimumSize=new Vector2(56,0) };clockGroup.AddChild(_clock);
         _noDayNight=new Label { Text="此風格不分日夜",Visible=false };clockGroup.AddChild(_noDayNight);

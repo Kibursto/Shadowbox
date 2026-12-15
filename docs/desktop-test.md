@@ -32,7 +32,7 @@ mkdir -p dist/Shadowbox-Windows-x64
 godot --headless --path viewer --export-release "Windows Desktop"
 ```
 
-匯出後執行 `tools/package-windows.sh dist/Shadowbox-Windows-x64 dist/Shadowbox-Windows-x64-<版本>.zip`：把 README 複製成 `使用說明.md`、把程式提示會指到的文件（`recorded-only.md`、`lighting.md`、`weather-and-machine-switch.md`、`bot-recorder.md`、`world-observation.md`、`area-selection.md`）複製到 `說明文件\`，再壓成 ZIP。錄製檔、觀測模組等附件仍照以前手動放進資料夾。
+匯出後執行 `tools/package-windows.sh dist/Shadowbox-Windows-x64 dist/Shadowbox-Windows-x64-<版本>.zip`：把 README 複製成 `使用說明.md`（連結裡的 `docs/` 改成 `說明文件/`）、把全部 `docs/*.md` 複製到 `說明文件\`（程式提示會指到的 `recorded-only.md` 等缺一個就停下來），再壓成 ZIP。錄製檔、觀測模組等附件仍照以前手動放進資料夾。
 
 請檢查匯出日誌中的 ERROR；Godot 有些匯出錯誤仍會回傳 0。輸出必須包含 Shadowbox.exe、Shadowbox.pck、data 目錄中的 managed assemblies 和 .NET runtime。
 

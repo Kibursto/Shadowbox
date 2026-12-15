@@ -255,8 +255,8 @@ public partial class Main : Control
         bool large = megabytes > 1024;
         string amount = megabytes > 1024 ? $"{megabytes / 1024.0:0.0} GB" : $"{megabytes:N0} MB";
         // One short line, so it never wraps and pushes the page down; the details are in the tooltip.
-        _estimate.Text = $"{chunks:N0} 區塊，記憶體約 {amount}" + (large ? "，建議縮小範圍" : "");
-        _estimate.TooltipText = "粗估：播放伺服器錄製時的記憶體，依實測推算" + (selection.FullHeight ? "（全高度）" : "（已按所選高度縮小）") +
+        _estimate.Text = $"{chunks:N0} 區塊，開啟後整個程式約 {amount}" + (large ? "，建議縮小範圍" : "");
+        _estimate.TooltipText = "整個程式的總量（不是另外再加的量）。粗估播放伺服器錄製時的記憶體，依實測推算" + (selection.FullHeight ? "（全高度）" : "（已按所選高度縮小）") +
             "。載入時的短暫高峰會更高。" + (large ? "\n估計超過 1 GB：載入會很慢，電腦記憶體不夠時可能卡住。" : "");
         _estimate.Modulate = large ? new Color("ffb36b") : Colors.White;
     }
