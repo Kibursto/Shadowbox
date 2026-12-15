@@ -112,6 +112,44 @@ public partial class SavedContentsSmoke : Node
                         $"Haze tints what the camera looks at ({LightStyle.All[style].Name}, {distance:0} blocks: {hazy} vs {clear})");
                 }
             }
+            // ...but it does show beyond: with the camera 150 blocks from the selection and looking at a point 10 blocks
+            // away, the selection (behind the haze's start) is visibly hazier with it than without.
+            preview.SetLightStyle(4);
+            var surfaceTarget = (Vector3)typeof(VoxelPreview).GetField("_surfaceTarget", flags)!.GetValue(preview)!;
+            float farYaw = (float)typeof(VoxelPreview).GetField("_yaw", flags)!.GetValue(preview)!, farPitch = .6f;
+            var towardCamera = new Vector3(Mathf.Sin(farYaw) * Mathf.Cos(farPitch), Mathf.Sin(farPitch), Mathf.Cos(farYaw) * Mathf.Cos(farPitch));
+            preview.View(surfaceTarget + towardCamera * 140, farYaw, farPitch, 10);
+            preview.DayNight.ViewDistance = 10;
+            var farHazy = await Centre(10);
+            preview.SetEffects(preview.DayNight.Effects with { Haze = false });
+            var farClear = await Centre(10);
+            preview.SetEffects(preview.DayNight.Effects with { Haze = true });
+            float farChange = Math.Max(Math.Abs(farHazy.R - farClear.R), Math.Max(Math.Abs(farHazy.G - farClear.G), Math.Abs(farHazy.B - farClear.B)));
+            Check(farChange >= 6 / 255f, $"The haze does not show beyond the target ({farHazy} vs {farClear})");
+            // Rain eases in over the haze: on its first frame the haze is fading, not gone.
+            preview.Weather.EaseSeconds = 5;
+            preview.SetWeather(WeatherKind.Rain);
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            Check(environment.FogMode == Godot.Environment.FogModeEnum.Depth && environment.FogDensity > 0 && preview.Weather.Level > 0,
+                $"The haze vanishes as rain starts ({environment.FogMode}, {environment.FogDensity}, level {preview.Weather.Level})");
+            // With no easing (as the review shots use) rain still turns to snow; Settle jumps there without easing.
+            preview.Weather.EaseSeconds = 0;
+            for (int i = 0; i < 3; i++) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            preview.SetWeather(WeatherKind.Snow);
+            for (int i = 0; i < 4; i++) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            Check(preview.Weather.Showing == WeatherKind.Snow && preview.Weather.SnowAmount == 1 && preview.Weather.Level > .99f,
+                $"Rain does not turn to snow with EaseSeconds 0 (showing {preview.Weather.Showing}, level {preview.Weather.Level})");
+            preview.Weather.EaseSeconds = 5;
+            preview.SetWeather(WeatherKind.Rain);
+            preview.Weather.Settle();
+            Check(preview.Weather.Showing == WeatherKind.Rain && preview.Weather.Level == 1 && preview.Weather.SnowAmount == 0, "Settle does not jump to the weather");
+            preview.SetWeather(WeatherKind.Clear);
+            preview.Weather.Settle();
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            // An empty check box shows on the dark toolbar, greyed too.
+            foreach (var iconName in new[] { "unchecked", "unchecked_disabled" })
+                Check(boxes["陰影"].GetThemeIcon(iconName).GetImage().GetPixel(1, 8).A >= .25f, $"The empty check box ({iconName}) has no visible outline");
             preview.SetLightStyle(4);
             // The effects say that shadows do not reach far: at 304 blocks, not at 40.
             distanceField.SetValue(preview, 304f);
@@ -169,6 +207,40 @@ public partial class SavedContentsSmoke : Node
             Check(saved.Style == 4 && !saved.Effects.Bloom && saved.Effects.Shadows, $"The 光影 choice was not saved ({saved.Format()})");
             Check(saved.Restore(GpuClass.Software).FellBack && saved.Restore(GpuClass.Software).Applied.Style == 0 &&
                 saved.Restore(GpuClass.Dedicated).Applied == saved, "Restoring the 光影 choice ignores the graphics");
+            // Restarting (the remembered choice read again into a cleared view): a style parked by 「不套用光照」 or by the
+            // software fallback gives its own switches back when picked again; any other style gets its defaults.
+            var restore = typeof(VoxelPreview).GetMethod("RestoreLightPreferences", flags)!;
+            var realGpu = VoxelPreview.Gpu;
+            void Restart(GpuClass gpu)
+            {
+                VoxelPreview.LightPreferencesPath = null;
+                preview.SetLightStyle(1);
+                VoxelPreview.LightPreferencesPath = "user://smoke-light.cfg";
+                VoxelPreview.Gpu = gpu;
+                restore.Invoke(preview, null);
+            }
+            var customFx = ShaderEffects.All with { Bloom = false };
+            preview.SetLightStyle(3);
+            Restart(GpuClass.Dedicated);
+            Check(preview.DayNight.StyleIndex == 3 && VoxelPreview.LoadLightPreferences().Parked == (4, customFx), $"不套用光照 does not remember the style before it ({VoxelPreview.LoadLightPreferences().Format()})");
+            preview.SetLightStyle(4);
+            Check(preview.DayNight.Effects == customFx, $"Restart on 不套用光照, back to 高品質: customFx switches lost ({preview.DayNight.Effects.Spec})");
+            foreach (int other in new[] { 5, 0 })
+            {
+                preview.SetLightStyle(3);
+                Restart(GpuClass.Dedicated);
+                preview.SetLightStyle(other);
+                Check(preview.DayNight.Effects == (LightStyle.All[other].Effects ?? ShaderEffects.None),
+                    $"Restart on 不套用光照, then {LightStyle.All[other].Name}: got another style's switches ({preview.DayNight.Effects.Spec})");
+            }
+            preview.SetLightStyle(4);
+            preview.SetEffects(customFx);
+            Restart(GpuClass.Software);
+            Check(preview.DayNight.StyleIndex == 0 && VoxelPreview.LoadLightPreferences().Parked == (4, customFx), "The software fallback forgets the 高品質 switches");
+            Restart(GpuClass.Software);   // a second start still on 原版 keeps them parked
+            preview.SetLightStyle(4);
+            Check(preview.DayNight.Effects == customFx, $"After the software fallback, 高品質 does not get its switches back ({preview.DayNight.Effects.Spec})");
+            VoxelPreview.Gpu = realGpu;
             DirAccess.RemoveAbsolute(ProjectSettings.GlobalizePath("user://smoke-light.cfg"));
             VoxelPreview.LightPreferencesPath = null;
             preview.SetLightStyle(0);

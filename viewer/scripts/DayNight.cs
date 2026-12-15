@@ -59,8 +59,9 @@ public partial class DayNight : Node3D
     /// <summary>
     /// Index into <see cref="LightStyle.All"/>: 0 原版, 1 柔和, 2 暖色夜晚, 3 不套用光照, 4 高品質, 5 高品質・電影感.
     /// Choosing a style sets <see cref="Effects"/> to that style's own (none for 原版, 柔和 and 暖色夜晚), with one
-    /// exception: under 「不套用光照」 the switches are kept (they only stop applying), and going back to the style used
-    /// before it brings them back as they were.
+    /// exception: a <see cref="Parked"/> choice comes back when its style is the next one picked. Switching to
+    /// 「不套用光照」 parks the lit style and its switches (they stay shown, greyed); a slow computer's fallback to 原版
+    /// parks the remembered choice. Any other pick drops the parked choice, so no style gets another's switches.
     /// </summary>
     public int StyleIndex
     {
@@ -72,14 +73,19 @@ public partial class DayNight : Node3D
             _styleIndex = Math.Clamp(value, 0, LightStyle.All.Count - 1);
             if (!Style.Enabled)
             {
-                if (wasLit) _styleBeforeOff = previous;
+                if (wasLit) Parked = (previous, _effects);
             }
-            else if (wasLit || _styleIndex != _styleBeforeOff)
-                _effects = Style.Effects ?? ShaderEffects.None;
+            else
+            {
+                _effects = Parked is { } p && p.Style == _styleIndex ? p.Effects : Style.Effects ?? ShaderEffects.None;
+                Parked = null;
+            }
             Update();
         }
     }
-    private int _styleBeforeOff = -1;
+
+    /// <summary>A style and its switches set aside, given back if that style is picked next (see <see cref="StyleIndex"/>).</summary>
+    public (int Style, ShaderEffects Effects)? Parked { get; set; }
 
     /// <summary>
     /// Camera distance to the point it looks at, in blocks: the haze is kept thin in front of that point, and the
@@ -311,9 +317,9 @@ public partial class DayNight : Node3D
         _weather.LightmapHandlesRain = style.Enabled;
         var look = style.Look;
         double tilt = look?.SunTilt ?? (fx.Shadows ? 25 : 0);
-        // The haze starts behind what the camera looks at, so that stays clear.
+        // The haze starts behind what the camera looks at, so that stays clear; Weather hands it over to rain.
         _weather.ExtraFog = (float)style.Fog;
-        var haze = fx.Haze ? SunLight.HazeFog(_time, rain, look?.HazeDensity ?? ShaderLook.PlainHazeDensity, _viewDistance) : (0, 0, 0);
+        var haze = fx.Haze ? SunLight.HazeFog(_time, 0, look?.HazeDensity ?? ShaderLook.PlainHazeDensity, _viewDistance) : (0, 0, 0);
         _weather.Haze = ((float)haze.Begin, (float)haze.End, (float)haze.Amount);
 
         var sky = _weather.Sky;   // the weather's daytime horizon colour

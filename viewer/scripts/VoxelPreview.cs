@@ -264,12 +264,15 @@ public partial class VoxelPreview : Window
                 next.Position = Position;
                 next.Size = Size;
                 next.View(_target, _yaw, _pitch, _distance);
-                next.Weather.EaseSeconds = 0;
                 next.SetWeather(Weather.Kind, Weather.Strength);
+                next.Weather.EaseSeconds = Weather.EaseSeconds;
+                next.Weather.Settle();   // no fade-in: the weather was already on screen
                 next.SetTime(DayNight.Time, DayNight.Flowing, DayNight.Speed);
                 next.DayNight.DayTime = DayNight.DayTime;
                 next.SetLightStyle(DayNight.StyleIndex);
                 next.SetEffects(DayNight.Effects);
+                next.DayNight.Parked = DayNight.Parked;
+                next.SaveLightPreferences();
                 next.ToolbarCollapsed = ToolbarCollapsed;
                 QueueFree();
             }
@@ -879,7 +882,7 @@ public partial class VoxelPreview : Window
     {
         if (LightPreferencesPath is not { } path || _restoringPreferences) return;
         var config = new ConfigFile();
-        config.SetValue("light", "choice", new LightPreferences(DayNight.StyleIndex, DayNight.Effects).Format());
+        config.SetValue("light", "choice", new LightPreferences(DayNight.StyleIndex, DayNight.Effects, DayNight.Parked).Format());
         config.Save(path);
     }
     private bool _restoringPreferences;
@@ -892,6 +895,7 @@ public partial class VoxelPreview : Window
         _restoringPreferences = true;
         DayNight.StyleIndex = applied.Style;
         DayNight.Effects = applied.Effects;
+        DayNight.Parked = applied.Parked;   // after the style: picking a style drops what was parked
         _restoringPreferences = false;
         if (fellBack)
         {
@@ -903,10 +907,24 @@ public partial class VoxelPreview : Window
                 _timeHint.Visible = true;
                 _timeHintUntil = Time.GetTicksMsec() + 15000;
             }
-            SaveLightPreferences();   // said once: next time 原版 is what is remembered
+            SaveLightPreferences();   // said once: next time 原版 is what is remembered (the old choice stays parked)
         }
     }
     private string _fallbackNote = "";
+
+    /// <summary>A 16-pixel empty check box: a 1-pixel white outline and a faint fill, at the given opacities.</summary>
+    private static ImageTexture BoxIcon(float outline, float fill)
+    {
+        var image = Image.CreateEmpty(16, 16, false, Image.Format.Rgba8);
+        for (int y = 1; y < 15; y++)
+            for (int x = 1; x < 15; x++)
+            {
+                bool edge = x == 1 || x == 14 || y == 1 || y == 14;
+                bool corner = (x == 1 || x == 14) && (y == 1 || y == 14);   // a hint of rounding
+                image.SetPixel(x, y, new Color(1, 1, 1, corner ? outline * .4f : edge ? outline : fill));
+            }
+        return ImageTexture.CreateFromImage(image);
+    }
 
     private void ClearFallbackNote()
     {
@@ -963,7 +981,9 @@ public partial class VoxelPreview : Window
         {
             var lines = new List<string>();
             if (_fallbackNote != "") lines.Add(_fallbackNote);
-            if (!lit) lines.Add("「不套用光照」時不能用光影效果；開關會保留，換回其他風格時恢復。");
+            if (!lit) lines.Add(DayNight.Parked is { } parked
+                ? $"「不套用光照」時不能用光影效果；開關會保留，選回「{LightStyle.All[parked.Style].Name}」時恢復，選別的風格則用那個風格的預設。"
+                : "「不套用光照」時不能用光影效果。");
             if (far)
             {
                 var settings = ShadowSettings.For(effects.Quality);
@@ -1165,6 +1185,10 @@ public partial class VoxelPreview : Window
         panel.AddThemeStyleboxOverride("panel",new StyleBoxFlat { BgColor=new Color(0.05f,0.08f,0.12f,0.86f),ContentMarginLeft=12,ContentMarginRight=12,ContentMarginTop=8,ContentMarginBottom=8 });
         var outer=new VBoxContainer();panel.AddChild(outer);
         outer.Theme=new Theme { DefaultFont=new SystemFont { FontNames=new[]{"Microsoft JhengHei","Noto Sans CJK TC","sans-serif"} },DefaultFontSize=16 };
+        // The default empty check box is nearly invisible on the dark toolbar (and gone when greyed): draw it with a light
+        // outline, fainter but still there when disabled.
+        outer.Theme.SetIcon("unchecked","CheckBox",BoxIcon(.6f,.08f));
+        outer.Theme.SetIcon("unchecked_disabled","CheckBox",BoxIcon(.3f,.03f));
         // The title row stays when the toolbar is folded; everything else is in the body.
         var header=new HBoxContainer();outer.AddChild(header);
         // The fold button comes first and the title clips, so the button stays on screen in the narrowest window.

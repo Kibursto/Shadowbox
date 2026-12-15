@@ -161,9 +161,11 @@ foreach (var look in new[] { ShaderLook.Balanced, ShaderLook.Cinematic })
         foreach (var view in new[] { 20.0, 304 })
         {
             var fog = SunLight.HazeFog(t, 0, look.HazeDensity, view);
-            Check(fog.Begin > view * 1.1 && fog.End > fog.Begin && fog.Amount is > 0 and <= .6, $"haze starts behind the target ({look.Tonemap}, {t}, {view})");
+            Check(fog.Begin > view * 1.1 && fog.End > fog.Begin && fog.Amount is > 0 and <= .4, $"haze starts behind the target ({look.Tonemap}, {t}, {view})");
             Check(SunLight.HazeFog(t, 1, look.HazeDensity, view).Amount == 0, "no haze in rain");
         }
+Check(SunLight.HazeFog(DayCycle.Noon, 0, .001, 300) is var h && h.End - h.Begin >= 96 && h.End - h.Begin <= 160 && h.Amount >= .1,
+    "the haze builds up within about 128 blocks behind the target, enough to see");
 Check(SunLight.HazeFog(DayCycle.Sunrise + 300, 0, .001, 50).Amount > SunLight.HazeFog(DayCycle.Noon, 0, .001, 50).Amount, "thicker haze at dawn");
 Check(ShaderLook.Balanced.ShadowDepth >= .65 && ShaderLook.Cinematic.ShadowDepth >= .75 && ShaderLook.Cinematic.HazeDensity < .0018,
     "deeper shadows, thinner cinematic haze");
@@ -178,8 +180,16 @@ var prefs = new LightPreferences(4, ShaderEffects.All with { Bloom = false });
 Check(LightPreferences.Parse(prefs.Format()) == prefs && LightPreferences.Parse(null) == LightPreferences.Default &&
     LightPreferences.Parse("style=99;fx=bogus") == LightPreferences.Default && LightPreferences.Parse("garbage") == LightPreferences.Default,
     "remembered 光影 choice round trip, bad text gives the default");
+// Quitting under 「不套用光照」 (or after a fallback) keeps the parked style and its own switches.
+var parked = new LightPreferences(3, ShaderEffects.All with { Bloom = false }, (4, ShaderEffects.All with { Bloom = false, Shadows = false }));
+Check(parked.Format().Contains(";prev=4;prevfx=") && LightPreferences.Parse(parked.Format()) == parked &&
+    LightPreferences.Parse("style=3;fx=none;prev=99;prevfx=none").Parked is null && LightPreferences.Parse("style=3;fx=none;prev=4").Parked is null &&
+    LightPreferences.Parse(prefs.Format()).Parked is null,
+    "parked 光影 choice round trip; a bad or half parked choice is dropped");
 Check(prefs.Restore(GpuClass.Dedicated) == (prefs, false) && prefs.Restore(GpuClass.Unknown) == (prefs, false) &&
-    prefs.Restore(GpuClass.Integrated) == (prefs, false) && prefs.Restore(GpuClass.Software) == (LightPreferences.Default, true) &&
+    prefs.Restore(GpuClass.Integrated) == (prefs, false) &&
+    prefs.Restore(GpuClass.Software) == (LightPreferences.Default with { Parked = (4, prefs.Effects) }, true) &&
+    !new LightPreferences(3, ShaderEffects.All, (4, ShaderEffects.All)).Restore(GpuClass.Software).FellBack &&
     new LightPreferences(0, ShaderEffects.None with { Shadows = true }).Restore(GpuClass.Software).FellBack &&
     !new LightPreferences(4, ShaderEffects.None with { Water = true, Waving = true }).Restore(GpuClass.Software).FellBack &&
     new LightPreferences(1, ShaderEffects.None).Restore(GpuClass.Software) == (new LightPreferences(1, ShaderEffects.None), false),

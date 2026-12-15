@@ -206,11 +206,11 @@ public static class SunLight
     public static (double Begin, double End, double Amount) HazeFog(double dayTime, double rain, double density, double viewDistance)
     {
         double begin = Math.Max(viewDistance, 1) * 1.15 + 8;
-        return (begin, begin + HazeReach, Math.Clamp(Haze(dayTime, rain, density) * HazeScale, 0, .6));
+        return (begin, begin + HazeReach, Math.Clamp(Haze(dayTime, rain, density) * HazeScale, 0, .4));
     }
 
     /// <summary>Blocks over which the haze builds up behind the target, and density → most haze.</summary>
-    public const double HazeReach = 480, HazeScale = 400;
+    public const double HazeReach = 128, HazeScale = 250;
 
     /// <summary>
     /// Strength of the sun shafts in the sky, 0–1: strongest when the sun is low, gone below the horizon and in rain.
@@ -346,13 +346,15 @@ public static class Gpu
 
 /// <summary>
 /// The 「光影」 choice remembered between runs: style index and effect switches, stored as one line such as
-/// "style=4;fx=none,shadows,water,medium".
+/// "style=4;fx=none,shadows,water,medium". <paramref name="Parked"/> is a choice set aside that picking its style
+/// again gives back: the style used before 「不套用光照」, or the one a slow computer fell back from
+/// ("prev=4;prevfx=…").
 /// </summary>
-public sealed record LightPreferences(int Style, ShaderEffects Effects)
+public sealed record LightPreferences(int Style, ShaderEffects Effects, (int Style, ShaderEffects Effects)? Parked = null)
 {
     public static readonly LightPreferences Default = new(0, ShaderEffects.None);
 
-    public string Format() => $"style={Style};fx={Effects.Spec}";
+    public string Format() => $"style={Style};fx={Effects.Spec}" + (Parked is { } p ? $";prev={p.Style};prevfx={p.Effects.Spec}" : "");
 
     /// <summary>Reads <see cref="Format"/>'s text; anything unreadable gives <see cref="Default"/>.</summary>
     public static LightPreferences Parse(string? text)
@@ -360,16 +362,19 @@ public sealed record LightPreferences(int Style, ShaderEffects Effects)
         if (string.IsNullOrWhiteSpace(text)) return Default;
         try
         {
-            int style = 0;
+            int style = 0, prev = -1;
             var effects = ShaderEffects.None;
+            ShaderEffects? prevEffects = null;
             foreach (var part in text.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
             {
                 var kv = part.Split('=', 2);
                 if (kv.Length != 2) continue;
                 if (kv[0] == "style" && int.TryParse(kv[1], out var s) && s >= 0 && s < LightStyle.All.Count) style = s;
                 else if (kv[0] == "fx") effects = ShaderEffects.None.With(kv[1]);
+                else if (kv[0] == "prev" && int.TryParse(kv[1], out var p) && p >= 0 && p < LightStyle.All.Count) prev = p;
+                else if (kv[0] == "prevfx") prevEffects = ShaderEffects.None.With(kv[1]);
             }
-            return new(style, effects);
+            return new(style, effects, prev >= 0 && prevEffects is { } pe ? (prev, pe) : null);
         }
         catch (ArgumentException) { return Default; }
     }
@@ -378,10 +383,11 @@ public sealed record LightPreferences(int Style, ShaderEffects Effects)
     /// What to apply at start: the remembered choice, except that heavy effects (shadows or glow) are not restored
     /// under software rendering (then 原版 without effects, and <c>FellBack</c> says to tell the user). Integrated
     /// graphics keep the choice (only warned), and cheap effects alone (water, waving, shafts, haze) are restored.
+    /// A fallback parks the remembered choice, so picking that style again brings its switches back.
     /// </summary>
     public (LightPreferences Applied, bool FellBack) Restore(GpuClass gpu)
     {
-        bool heavy = Effects.Shadows || Effects.Bloom;
-        return heavy && gpu == GpuClass.Software ? (Default, true) : (this, false);
+        bool heavy = LightStyle.All[Style].Enabled && (Effects.Shadows || Effects.Bloom);
+        return heavy && gpu == GpuClass.Software ? (Default with { Parked = (Style, Effects) }, true) : (this, false);
     }
 }
