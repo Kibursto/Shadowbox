@@ -269,6 +269,7 @@ public partial class VoxelPreview : Window
                 next.SetTime(DayNight.Time, DayNight.Flowing, DayNight.Speed);
                 next.DayNight.DayTime = DayNight.DayTime;
                 next.SetLightStyle(DayNight.StyleIndex);
+                next.SetEffects(DayNight.Effects);
                 next.ToolbarCollapsed = ToolbarCollapsed;
                 QueueFree();
             }
@@ -831,12 +832,45 @@ public partial class VoxelPreview : Window
         UpdateTimeControls();
     }
 
-    /// <summary>Picks a 「光影」 style by index: 0 原版, 1 柔和, 2 暖色夜晚, 3 不套用光照.</summary>
+    /// <summary>
+    /// Picks a 「光影」 style by index into <see cref="LightStyle.All"/>: 0 原版, 1 柔和, 2 暖色夜晚, 3 不套用光照,
+    /// 4 高品質, 5 高品質・電影感. The 「光影效果」 switches follow the style.
+    /// </summary>
     public void SetLightStyle(int index)
     {
         DayNight.StyleIndex = index;
-        if (_lightStyle is not null) _lightStyle.Selected = DayNight.StyleIndex;
+        if (_lightStyle is not null) _lightStyle.Selected = _lightStyle.GetItemIndex(DayNight.StyleIndex);
         UpdateTimeControls();
+        UpdateEffectControls();
+    }
+
+    /// <summary>Sets the 「光影效果」 switches (kept until the next style is chosen), as the checkboxes do.</summary>
+    public void SetEffects(ShaderEffects effects)
+    {
+        DayNight.Effects = effects;
+        UpdateEffectControls();
+    }
+
+    private readonly List<(CheckBox Box, Func<ShaderEffects, bool> Get, Func<ShaderEffects, bool, ShaderEffects> Set)> _effectBoxes = [];
+    private OptionButton? _shadowQuality;
+    private Label? _effectsNote;
+
+    /// <summary>Shows the switches as they are, greyed out under 「不套用光照」.</summary>
+    private void UpdateEffectControls()
+    {
+        if (_shadowQuality is null) return;
+        var effects = DayNight.Effects;
+        bool lit = DayNight.Style.Enabled;
+        foreach (var (box, get, _) in _effectBoxes)
+        {
+            box.SetPressedNoSignal(get(effects));
+            box.Disabled = !lit;
+        }
+        _shadowQuality.Selected = (int)effects.Quality;
+        _shadowQuality.Disabled = !lit || !effects.Shadows;
+        if (_effectsNote is not null)
+            _effectsNote.Text = !lit ? "「不套用光照」時不能用光影效果。"
+                : DayNight.ActiveEffects.Any ? "光影效果需要獨立顯示卡才順暢；在內建或軟體繪圖下會變慢（記憶體影響很小）。" : "";
     }
     private readonly Dictionary<string, Image> _particlePixels = new();
     private MinecraftAssets? _machineAssets;
@@ -1082,10 +1116,34 @@ public partial class VoxelPreview : Window
         flowGroup.AddChild(_speed);
         var styleGroup=new HBoxContainer();timeRow.AddChild(styleGroup);
         styleGroup.AddChild(new Label { Text="光影" });
-        _lightStyle=new OptionButton { TooltipText="原版：和遊戲預設亮度一樣。柔和：陰影較淺、帶一點暖色和薄霧。暖色夜晚：火把更暖、夜色更藍。不套用光照：全部照亮，不分日夜。\n明暗用存檔裡記下的天空光和方塊光。" };
-        foreach(var style in LightStyle.All)_lightStyle.AddItem(style.Name);
-        _lightStyle.Selected=DayNight.StyleIndex;
+        _lightStyle=new OptionButton { TooltipText="原版：和遊戲預設亮度一樣。柔和：陰影較淺、帶一點暖色和薄霧。暖色夜晚：火把更暖、夜色更藍。\n高品質：加上太陽／月亮陰影、植物擺動、水面反光、泛光等「光影效果」，需要獨立顯示卡。高品質・電影感：陰影更深、對比和泛光更強。\n不套用光照：全部照亮，不分日夜。\n明暗用存檔裡記下的天空光和方塊光。" };
+        foreach(int id in LightStyle.MenuOrder)_lightStyle.AddItem(LightStyle.All[id].Name,id);
+        _lightStyle.Selected=_lightStyle.GetItemIndex(DayNight.StyleIndex);
         styleGroup.AddChild(_lightStyle);
+        var effectsToggle=new Button { Text="光影效果 ▼",TooltipText="展開或收起各項光影效果的開關（陰影、植物擺動、水面、泛光、光束、薄霧）" };
+        styleGroup.AddChild(effectsToggle);
+        // 「光影效果」: one switch per effect, folded away by default. Each is a uniform or Environment change.
+        var effectsRow=new HFlowContainer { Visible=false };toolbar.AddChild(effectsRow);
+        effectsToggle.Pressed+=()=>{effectsRow.Visible=!effectsRow.Visible;effectsToggle.Text=effectsRow.Visible?"光影效果 ▲":"光影效果 ▼";};
+        void Effect(string name,string tip,Func<ShaderEffects,bool> get,Func<ShaderEffects,bool,ShaderEffects> set)
+        {
+            var box=new CheckBox { Text=name,TooltipText=tip,FocusMode=Control.FocusModeEnum.None };
+            effectsRow.AddChild(box);_effectBoxes.Add((box,get,set));
+            box.Toggled+=on=>{DayNight.Effects=set(DayNight.Effects,on);UpdateEffectControls();};
+        }
+        Effect("陰影","太陽（晚上是月亮）照出的陰影。屋內、洞穴這些存檔裡照不到天空的地方本來就暗，不受影響。日出日落和下雨時陰影變淡。",e=>e.Shadows,(e,on)=>e with { Shadows=on });
+        var qualityGroup=new HBoxContainer();effectsRow.AddChild(qualityGroup);
+        qualityGroup.AddChild(new Label { Text="陰影品質" });
+        _shadowQuality=new OptionButton { TooltipText="低：512 像素、40 格內。中：2048 像素、96 格內。高：4096 像素、160 格內。越高越清楚，也越慢。",FocusMode=Control.FocusModeEnum.None };
+        foreach(var name in new[]{"低","中","高"})_shadowQuality.AddItem(name);
+        qualityGroup.AddChild(_shadowQuality);
+        _shadowQuality.ItemSelected+=index=>{DayNight.Effects=DayNight.Effects with { Quality=(ShadowQuality)(int)index };UpdateEffectControls();};
+        Effect("植物擺動","樹葉、草、花、作物和藤蔓隨風擺動；下雨、雷雨時擺得更大。",e=>e.Waving,(e,on)=>e with { Waving=on });
+        Effect("水面","水面有波紋、斜看時映出天空、看得到太陽的反光，水色稍深。",e=>e.Water,(e,on)=>e with { Water=on });
+        Effect("泛光","太陽、岩漿、螢石、火把等發光的東西周圍有柔和的光暈。",e=>e.Bloom,(e,on)=>e with { Bloom=on });
+        Effect("光束","太陽低的時候，天空中從太陽散開的光芒（只畫在天空上）。",e=>e.SunShafts,(e,on)=>e with { SunShafts=on });
+        Effect("薄霧","遠處淡淡的霧，清晨和黃昏比較濃，朝太陽的方向偏暖。",e=>e.Haze,(e,on)=>e with { Haze=on });
+        _effectsNote=new Label { Modulate=new Color("c8d4e0") };effectsRow.AddChild(_effectsNote);
         // Where the day starts: said for a moment beside the time row, since opening at night can look like a fault.
         _timeHint=new Label { Modulate=new Color("ffe9a8"),AutowrapMode=TextServer.AutowrapMode.WordSmart };toolbar.AddChild(_timeHint);
         _timeHint.Text=_startFromSave
@@ -1096,9 +1154,10 @@ public partial class VoxelPreview : Window
         _timeSlider.ValueChanged+=value=>DayNight.Time=SliderTicks(value);
         _timeFlow.Toggled+=on=>{DayNight.Flowing=on;UpdateTimeControls();};
         _speed.ItemSelected+=index=>DayNight.Speed=Speeds[index].Speed;
-        _lightStyle.ItemSelected+=index=>{DayNight.StyleIndex=(int)index;UpdateTimeControls();};
+        _lightStyle.ItemSelected+=index=>SetLightStyle(_lightStyle.GetItemId((int)index));
         FocusEntered+=DayNight.Refresh;
         UpdateTimeControls();
+        UpdateEffectControls();
         _weatherKind.ItemSelected+=index=>Weather.Set((WeatherKind)index,(float)_weatherStrength.Value/100);
         _weatherStrength.ValueChanged+=value=>Weather.Set(Weather.Kind,(float)value/100);
         CloseRequested+=QueueFree;
@@ -1118,6 +1177,8 @@ public partial class VoxelPreview : Window
     public override void _Process(double delta)
     {
         if(_camera is null) return;
+        // Nothing to see while minimised: no shadow map either.
+        DayNight.Hidden=Mode==ModeEnum.Minimized||!Visible;
         Weather.Focus=_target;
         if(_weatherState is not null)
         {

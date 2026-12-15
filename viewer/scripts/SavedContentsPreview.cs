@@ -180,7 +180,8 @@ internal static class SavedContentsPreview
         var mesh = new ArrayMesh();
         mesh.AddSurfaceFromArrays(type, arrays);
         // Flow arrows take the light of their liquid through the shared entity shader (vertex colour).
-        parent.AddChild(new MeshInstance3D { Mesh = mesh,
+        // Liquids cast no shadow (the sun lights the bed under shallow water, and it saves the shadow pass a large mesh).
+        parent.AddChild(new MeshInstance3D { Mesh = mesh, CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
             MaterialOverride = skin is not null ? FluidMaterial(skin, color) : lights is not null ? EntityMeshBuilder.Skin(null, color) : Material(color) });
     }
 
@@ -200,14 +201,50 @@ internal static class SavedContentsPreview
             uniform vec4 tint : source_color;
             """ + LightingShader.Code + """
             varying vec3 light;
+            varying vec3 world;
+            varying float open_sky;
             void vertex() {
                 light = sb_lightmap(COLOR.r, 1.0 - COLOR.g);
+                world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+                open_sky = COLOR.r;
+            }
+            // Slope of a few travelling ripples (no texture): x and z of the surface's gradient.
+            vec2 ripples(vec2 p, float t) {
+                vec2 g = vec2(0.0);
+                g += vec2(0.8, 0.6) * cos(dot(p, vec2(0.8, 0.6)) * 1.9 + t * 1.6) * 0.045;
+                g += vec2(-0.5, 0.86) * cos(dot(p, vec2(-0.5, 0.86)) * 3.1 + t * 2.3) * 0.03;
+                g += vec2(0.2, -0.98) * cos(dot(p, vec2(0.2, -0.98)) * 5.3 + t * 3.1) * 0.018;
+                g += vec2(-0.93, -0.37) * cos(dot(p, vec2(-0.93, -0.37)) * 8.7 + t * 4.2) * 0.01;
+                return g;
             }
             void fragment() {
                 float frame = mod(floor(TIME / frame_time), frames);
                 vec4 texel = texture(tex, vec2(UV.x, (clamp(UV.y, 0.0001, 0.9999) + frame) / frames));
-                ALBEDO = texel.rgb * tint.rgb * light;
-                ALPHA = texel.a * tint.a;
+                vec3 color = texel.rgb * tint.rgb * light;
+                float alpha = texel.a * tint.a;
+                if (tint.a < 0.999 && sb_water > 0.5) {
+                    // 「水面」: a slightly deeper colour, a rippled surface reflecting the sky (fresnel) and the sun.
+                    vec3 n = normalize(cross(dFdx(world), dFdy(world)));
+                    vec3 eye = normalize(CAMERA_POSITION_WORLD - world);
+                    if (dot(n, eye) < 0.0) n = -n;
+                    if (n.y > 0.7) n = normalize(vec3(-ripples(world.xz, TIME), 1.0).xzy);
+                    float facing = max(dot(n, eye), 0.0);
+                    float fresnel = 0.02 + 0.98 * pow(1.0 - facing, 5.0);
+                    vec3 r = reflect(-eye, n);
+                    vec3 sky = mix(sb_sky_horizon, sb_sky_zenith, smoothstep(0.0, 0.6, max(r.y, 0.0)));
+                    // Only open water reflects the sky; in caves and under roofs the stored sky light is low.
+                    float outside = smoothstep(0.3, 0.95, open_sky);
+                    color *= vec3(0.78, 0.88, 1.0);
+                    color = mix(color, sky * max(light, vec3(0.25)), clamp(fresnel * 0.85 * outside, 0.0, 1.0));
+                    float glint = pow(max(dot(r, sb_sun_dir), 0.0), 280.0) * sb_glint * outside;
+                    color += sb_sun_color * glint * 3.0;
+                    alpha = clamp(mix(alpha, 1.0, fresnel * 0.7) + glint, 0.0, 1.0);
+                } else if (tint.a >= 0.999) {
+                    // Lava glows with 「泛光」 on.
+                    color *= 1.0 + sb_glow * 0.8 * smoothstep(0.45, 0.9, max(texel.r, max(texel.g, texel.b)));
+                }
+                ALBEDO = color;
+                ALPHA = alpha;
             }
             """ };
         var material = new ShaderMaterial { Shader = _fluidShader };

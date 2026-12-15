@@ -20,6 +20,16 @@ internal static class LightingShader
         ("sb_gamma", RenderingServer.GlobalShaderParameterType.Float, .5f),
         ("sb_ambient", RenderingServer.GlobalShaderParameterType.Float, 0f),
         ("sb_grade", RenderingServer.GlobalShaderParameterType.Vec3, Vector3.One),
+        // 「光影效果」 (all off: the shaders then give exactly the output of before).
+        ("sb_sun_share", RenderingServer.GlobalShaderParameterType.Float, 0f),
+        ("sb_sun_color", RenderingServer.GlobalShaderParameterType.Vec3, Vector3.One),
+        ("sb_sun_dir", RenderingServer.GlobalShaderParameterType.Vec3, Vector3.Up),
+        ("sb_wave", RenderingServer.GlobalShaderParameterType.Float, 0f),
+        ("sb_glow", RenderingServer.GlobalShaderParameterType.Float, 0f),
+        ("sb_water", RenderingServer.GlobalShaderParameterType.Float, 0f),
+        ("sb_glint", RenderingServer.GlobalShaderParameterType.Float, 0f),
+        ("sb_sky_zenith", RenderingServer.GlobalShaderParameterType.Vec3, Vector3.One),
+        ("sb_sky_horizon", RenderingServer.GlobalShaderParameterType.Vec3, Vector3.One),
     ];
 
     private static bool _registered;
@@ -35,7 +45,9 @@ internal static class LightingShader
 
     /// <summary>
     /// GLSL for the shaders: the globals and <c>sb_lightmap(sky, block)</c> with levels as 0–1 (level / 15).
-    /// Evaluated per vertex, so the extra cost per pixel is one multiply.
+    /// Evaluated per vertex, so the extra cost per pixel is one multiply. Also the shared pieces of the 「光影效果」:
+    /// splitting the light into shade and direct sun (<c>sb_sun_split</c>), the sun pass (<c>sb_sun_light</c>), the wind
+    /// (<c>sb_wave_offset</c>) and the vertex flags (<see cref="VertexFlags"/>).
     /// </summary>
     public const string Code = """
 
@@ -47,6 +59,15 @@ internal static class LightingShader
         global uniform float sb_gamma;
         global uniform float sb_ambient;
         global uniform vec3 sb_grade;
+        global uniform float sb_sun_share;
+        global uniform vec3 sb_sun_color;
+        global uniform vec3 sb_sun_dir;
+        global uniform float sb_wave;
+        global uniform float sb_glow;
+        global uniform float sb_water;
+        global uniform float sb_glint;
+        global uniform vec3 sb_sky_zenith;
+        global uniform vec3 sb_sky_horizon;
         vec3 sb_lightmap(float sky, float block) {
             if (sb_light_on < 0.5) return vec3(1.0);
             sky = clamp(sky, 0.0, 1.0); block = clamp(block, 0.0, 1.0);
@@ -57,6 +78,57 @@ internal static class LightingShader
             vec3 inverse = 1.0 - c;
             c = mix(c, 1.0 - inverse * inverse * inverse * inverse, sb_gamma);
             return clamp(mix(c, vec3(0.75), 0.04) * sb_grade, 0.0, 1.0);
+        }
+        // With shadows on, the light is split: base is what a face in shadow keeps, extra what direct sun or moon
+        // light adds on top. The shadow takes away the sun's share of the part of the light that comes from the sky
+        // (a torch-lit wall in shadow stays lit by the torch). With shadows off, extra is 0 and base the plain lightmap.
+        void sb_sun_split(float sky, float block, out vec3 base, out vec3 extra) {
+            base = sb_lightmap(sky, block);
+            extra = vec3(0.0);
+            if (sb_sun_share <= 0.0 || sky <= 0.0 || sb_light_on < 0.5) return;
+            sky = clamp(sky, 0.0, 1.0); block = clamp(block, 0.0, 1.0);
+            float s = mix(sky / (4.0 - 3.0 * sky), 1.0, sb_ambient) * sb_sky_factor * dot(sb_sky_color, vec3(1.0 / 3.0));
+            float b = mix(block / (4.0 - 3.0 * block), 1.0, sb_ambient) * sb_block_factor;
+            float share = sb_sun_share * s / max(s + b, 0.0001);
+            extra = base * share * sb_sun_color;
+            base *= 1.0 - share;
+        }
+        vec3 sb_to_srgb(vec3 c) {
+            return max(1.055 * pow(max(c, vec3(0.0)), vec3(1.0 / 2.4)) - 0.055, vec3(0.0));
+        }
+        vec3 sb_to_linear(vec3 c) {
+            return pow((max(c, vec3(0.0)) + 0.055) / 1.055, vec3(2.4));
+        }
+        // DIFFUSE_LIGHT for the shadow-casting sun: amount 0 (shadowed) to 1 (fully sunlit). Godot's Compatibility
+        // renderer draws a shadowed light in a pass of its own that is added after sRGB conversion, so add the sRGB
+        // difference between the sunlit and the shadowed colour; Godot multiplies the result by ALBEDO again.
+        vec3 sb_sun_light(vec3 surface, vec3 base, vec3 extra, float amount) {
+            if (amount <= 0.001 || extra.r + extra.g + extra.b <= 0.0) return vec3(0.0);
+            vec3 a = max(surface, vec3(0.002));
+            vec3 shaded = a * base;
+            vec3 lit = shaded + a * extra * amount;
+            return sb_to_linear(max(sb_to_srgb(lit) - sb_to_srgb(shaded), vec3(0.0))) / a;
+        }
+        // Wind: leaves (1) jitter a little, hanging plants (2) swing, plants (3–15) sway more the higher the vertex.
+        // Depends only on the world position and time, so vertices shared by neighbouring blocks move together.
+        vec3 sb_wave_offset(float wave, vec3 p, float t) {
+            if (sb_wave <= 0.0 || wave < 0.5) return vec3(0.0);
+            float gust = 0.65 + 0.35 * sin(t * 0.37 + p.x * 0.045 + p.z * 0.031);
+            float phase = p.x * 0.73 + p.z * 0.51 + p.y * 0.29;
+            if (wave < 1.5)
+                return vec3(sin(t * 2.3 + phase * 1.7), 0.6 * sin(t * 1.9 + phase * 2.3), cos(t * 2.1 + phase * 1.3)) * (0.03 * sb_wave * gust);
+            vec3 sway = vec3(sin(t * 1.8 + phase) + 0.35 * sin(t * 3.1 + phase * 2.0), 0.0, 0.6 * cos(t * 1.4 + phase * 1.3)) * gust;
+            if (wave < 2.5) return sway * (0.05 * sb_wave);
+            return sway * (0.11 * sb_wave * (wave - 3.0) / 12.0);
+        }
+        vec3 sb_axis(float axis) {
+            if (axis < 0.5) return vec3(0.0, 1.0, 0.0);
+            if (axis < 1.5) return vec3(1.0, 0.0, 0.0);
+            if (axis < 2.5) return vec3(-1.0, 0.0, 0.0);
+            if (axis < 3.5) return vec3(0.0, 1.0, 0.0);
+            if (axis < 4.5) return vec3(0.0, -1.0, 0.0);
+            if (axis < 5.5) return vec3(0.0, 0.0, 1.0);
+            return vec3(0.0, 0.0, -1.0);
         }
 
         """;
@@ -78,6 +150,73 @@ internal static class LightingShader
         RenderingServer.GlobalShaderParameterSet(Gamma, (float)style.Gamma);
         RenderingServer.GlobalShaderParameterSet(Ambient, (float)style.Ambient);
         RenderingServer.GlobalShaderParameterSet(Grade, new Vector3((float)style.Grade.R, (float)style.Grade.G, (float)style.Grade.B));
+    }
+
+    private static readonly StringName SunShare = "sb_sun_share", SunColor = "sb_sun_color", SunDir = "sb_sun_dir", Wave = "sb_wave",
+        Glow = "sb_glow", Water = "sb_water", Glint = "sb_glint", Zenith = "sb_sky_zenith", Horizon = "sb_sky_horizon";
+
+    /// <summary>
+    /// Sets the 「光影效果」 globals. <paramref name="sunShare"/> is the share of open-air light that shadows take away
+    /// (0 = no shadow split; must be 0 whenever the scene light casts no shadow), <paramref name="wave"/> the wind
+    /// (0 = still), <paramref name="glow"/> the emissive boost, <paramref name="water"/> 0/1, <paramref name="glint"/> the
+    /// sun's reflection on water. Sky colours are sRGB, as the sky dome's.
+    /// </summary>
+    public static void ApplyEffects(float sunShare, Vector3 sunColor, Vector3 sunDirection, float wave, float glow, float water,
+        float glint, Color zenith, Color horizon)
+    {
+        Ensure();
+        RenderingServer.GlobalShaderParameterSet(SunShare, sunShare);
+        RenderingServer.GlobalShaderParameterSet(SunColor, sunColor);
+        RenderingServer.GlobalShaderParameterSet(SunDir, sunDirection.Normalized());
+        RenderingServer.GlobalShaderParameterSet(Wave, wave);
+        RenderingServer.GlobalShaderParameterSet(Glow, glow);
+        RenderingServer.GlobalShaderParameterSet(Water, water);
+        RenderingServer.GlobalShaderParameterSet(Glint, glint);
+        var z = zenith.SrgbToLinear();
+        var h = horizon.SrgbToLinear();
+        RenderingServer.GlobalShaderParameterSet(Zenith, new Vector3(z.R, z.G, z.B));
+        RenderingServer.GlobalShaderParameterSet(Horizon, new Vector3(h.R, h.G, h.B));
+    }
+
+    private static readonly List<(WeakReference<ShaderMaterial> Material, Shader Plain, Shader Effects, Shader Lit)> Tracked = [];
+    private static bool _lit, _effects;
+
+    /// <summary>Whether block and entity materials use their lit variant (only while the sun casts shadows).</summary>
+    public static bool Lit => _lit;
+
+    /// <summary>Whether materials not lit use their variant with wind and glow (only while one of those is on).</summary>
+    public static bool Effects => _effects;
+
+    /// <summary>
+    /// Gives a block or entity material the variant of its shared shader that fits the current state, and keeps track
+    /// of it so <see cref="SetVariant"/> can switch it later. All shaders are from a fixed set made once.
+    /// </summary>
+    /// <param name="plain">Unshaded, exactly the shader of before.</param>
+    /// <param name="effects">Unshaded with wind and glow (may be <paramref name="plain"/> when it has neither).</param>
+    /// <param name="lit">Lit: the sun adds its light and shadow in <c>light()</c>; also has wind and glow.</param>
+    public static void Track(ShaderMaterial material, Shader plain, Shader effects, Shader lit)
+    {
+        material.Shader = Pick(plain, effects, lit);
+        if (Tracked.Count > 64 && Tracked.Count % 64 == 0) Tracked.RemoveAll(t => !t.Material.TryGetTarget(out var m) || !GodotObject.IsInstanceValid(m));
+        Tracked.Add((new WeakReference<ShaderMaterial>(material), plain, effects, lit));
+    }
+
+    private static Shader Pick(Shader plain, Shader effects, Shader lit) => _lit ? lit : _effects ? effects : plain;
+
+    /// <summary>
+    /// Switches every tracked material between its plain shader (the look and cost of before), its unshaded one with
+    /// wind and glow, and its lit one. Under software rendering even a branch on a uniform that is off costs time
+    /// (both sides run), so the cheap variant carries no effect code at all. A few hundred property changes; no
+    /// shader is created.
+    /// </summary>
+    public static void SetVariant(bool lit, bool effects)
+    {
+        if (_lit == lit && _effects == effects) return;
+        _lit = lit;
+        _effects = effects;
+        Tracked.RemoveAll(t => !t.Material.TryGetTarget(out var m) || !GodotObject.IsInstanceValid(m));
+        foreach (var (reference, plain, withEffects, litShader) in Tracked)
+            if (reference.TryGetTarget(out var material)) material.Shader = Pick(plain, withEffects, litShader);
     }
 
     /// <summary>Light for an entity standing in a cell, as MultiMesh custom data (r sky, g block).</summary>

@@ -7,8 +7,9 @@ namespace Shadowbox.Viewer;
 /// Renders 選區原況 from fixed cameras into PNGs, for before/after comparisons of rendering changes.
 /// Args: world, client JAR, selection "minX,minZ,maxX,maxZ[,minY,maxY]", output folder,
 /// then shots "name=x,y,z,yawDeg,pitchDeg,distance" (target in world coordinates). "time:ticks" (6000 = noon),
-/// "style:index" (0 原版, 1 柔和, 2 暖色夜晚, 3 不套用光照) and "weather:index" (0 clear, 1 rain, 2 thunder, 3 snow)
-/// apply to the shots after them; "toolbar:0" folds the toolbar, "toolbar:1" opens it, "size:WxH" resizes the window; time stands still unless "flow" is given.
+/// "style:index" (0 原版, 1 柔和, 2 暖色夜晚, 3 不套用光照, 4 高品質, 5 高品質・電影感), "fx:spec" (「光影效果」, see
+/// ShaderEffects.With, e.g. fx:none,shadows,high) and "weather:index" (0 clear, 1 rain, 2 thunder, 3 snow)
+/// apply to the shots after them; "wait:seconds" lets real time pass; "toolbar:0" folds the toolbar, "toolbar:1" opens it, "size:WxH" resizes the window; time stands still unless "flow" is given.
 /// </summary>
 public partial class Snapshot : Node
 {
@@ -35,6 +36,14 @@ public partial class Snapshot : Node
             {
                 if (shot.StartsWith("time:")) { preview.SetTime(double.Parse(shot[5..]), args.Contains("flow")); continue; }
                 if (shot.StartsWith("style:")) { preview.SetLightStyle(int.Parse(shot[6..])); continue; }
+                if (shot.StartsWith("fx:")) { preview.SetEffects(preview.DayNight.Effects.With(shot[3..])); continue; }
+                if (shot.StartsWith("wait:"))
+                {
+                    // Real seconds (waving plants, water ripples move with time).
+                    var until = Time.GetTicksMsec() + (ulong)(double.Parse(shot[5..], System.Globalization.CultureInfo.InvariantCulture) * 1000);
+                    while (Time.GetTicksMsec() < until) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                    continue;
+                }
                 if (shot.StartsWith("size:"))
                 {
                     var wh = shot[5..].Split('x').Select(int.Parse).ToArray();

@@ -97,18 +97,32 @@ public static class DayCycle
 /// <summary>
 /// A look for the light: every style is a set of numbers for the same shared shaders (no extra shaders or passes).
 /// <see cref="Gamma"/> is the game's brightness option (0 moody, 0.5 default, 1 bright).
+/// <see cref="Effects"/> are the 「光影效果」 a style turns on when chosen (none for the first four), and
+/// <see cref="Look"/> its tonemap and colour grade (null: the plain output of before).
 /// </summary>
 public sealed record LightStyle(string Name, bool Enabled, double Gamma, double Ambient, double BlockFactor,
     (double R, double G, double B) BlockTint, (double R, double G, double B) NightTint, (double R, double G, double B) Grade,
-    double Fog, double NightSkyFloor)
+    double Fog, double NightSkyFloor, ShaderEffects? Effects = null, ShaderLook? Look = null)
 {
     public static readonly LightStyle Vanilla = new("原版", true, 0.5, 0, 1.5, (1, 1, 1), (1, 1, 1), (1, 1, 1), 0, 0.06);
     public static readonly LightStyle Soft = new("柔和", true, 1.0, 0.07, 1.35, (1, 0.95, 0.86), (0.92, 0.95, 1.05), (1.02, 1, 0.97), 0.0012, 0.12);
     public static readonly LightStyle WarmNight = new("暖色夜晚", true, 0.35, 0.02, 1.7, (1.25, 0.88, 0.58), (0.55, 0.72, 1.3), (1.03, 1, 0.95), 0, 0.05);
     public static readonly LightStyle Off = new("不套用光照", false, 0.5, 0, 1.5, (1, 1, 1), (1, 1, 1), (1, 1, 1), 0, 1);
+    /// <summary>The vanilla lightmap with every 「光影效果」 on at medium quality.</summary>
+    public static readonly LightStyle HighQuality = new("高品質", true, 0.5, 0, 1.5, (1, 1, 1), (0.9, 0.95, 1.1), (1, 1, 1), 0, 0.06,
+        ShaderEffects.All, ShaderLook.Balanced);
+    /// <summary>Deeper shadows, warmer torches, bluer nights, stronger glow and haze.</summary>
+    public static readonly LightStyle Cinematic = new("高品質・電影感", true, 0.4, 0, 1.6, (1.12, 0.94, 0.78), (0.7, 0.8, 1.25), (1.03, 1, 0.95), 0, 0.05,
+        ShaderEffects.All, ShaderLook.Cinematic);
 
-    /// <summary>In the order of the 「光影」 menu.</summary>
-    public static readonly IReadOnlyList<LightStyle> All = [Vanilla, Soft, WarmNight, Off];
+    /// <summary>
+    /// Every style, by index (0 原版, 1 柔和, 2 暖色夜晚, 3 不套用光照, 4 高品質, 5 高品質・電影感). The indices of the first
+    /// four are kept from before; the menu shows them in <see cref="MenuOrder"/>.
+    /// </summary>
+    public static readonly IReadOnlyList<LightStyle> All = [Vanilla, Soft, WarmNight, Off, HighQuality, Cinematic];
+
+    /// <summary>Indices into <see cref="All"/> in the order of the 「光影」 menu: 不套用光照 stays last.</summary>
+    public static readonly IReadOnlyList<int> MenuOrder = [0, 1, 2, 4, 5, 3];
 }
 
 /// <summary>

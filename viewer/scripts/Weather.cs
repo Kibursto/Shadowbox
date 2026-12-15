@@ -53,6 +53,11 @@ public partial class Weather : Node3D
     internal bool LightmapHandlesRain { get; set; }
     /// <summary>Fog of the 「光影」 style, added to the weather's.</summary>
     internal float ExtraFog { get; set; }
+    /// <summary>
+    /// Colour grade of a high-quality 「光影」 style (brightness, contrast, saturation), combined with the weather's own
+    /// adjustment; null for the other styles.
+    /// </summary>
+    internal (float Brightness, float Contrast, float Saturation)? Grade { get; set; }
     /// <summary>Brightness of open-air light (night makes rain and snow darker too).</summary>
     internal float NightLight { get; set; } = 1;
 
@@ -199,9 +204,11 @@ public partial class Weather : Node3D
         _environment.FogDensity = .0035f * _level * (1 + _snow) * (1 + _storm * .5f) + ExtraFog;
         // With lighting on, rain and thunder already take light away through the lightmap, as in the game.
         float darker = LightmapHandlesRain ? 0 : .2f * _level * (1 - _snow * .6f) + .1f * _storm * _level;
-        _environment.AdjustmentEnabled = _level > .001f || flash > 0;
-        _environment.AdjustmentBrightness = 1 - darker + flash * (LightmapHandlesRain ? .15f : .35f);
-        _environment.AdjustmentSaturation = 1 - .3f * _level;
+        var grade = Grade ?? (1, 1, 1);
+        _environment.AdjustmentEnabled = _level > .001f || flash > 0 || Grade is not null;
+        _environment.AdjustmentBrightness = (1 - darker + flash * (LightmapHandlesRain ? .15f : .35f)) * grade.Brightness;
+        _environment.AdjustmentContrast = grade.Contrast;
+        _environment.AdjustmentSaturation = (1 - .3f * _level) * grade.Saturation;
         _material.SetShaderParameter("level", _level);
         _material.SetShaderParameter("light", (1 - .25f * _storm + flash * .4f) * Mathf.Max(NightLight, .15f));
     }

@@ -20,8 +20,14 @@ public partial class DayNight : Node3D
     private Node3D _celestial = null!;
     private ShaderMaterial _domeMaterial = null!, _sunMaterial = null!, _moonMaterial = null!, _starMaterial = null!;
     private int _styleIndex;
+    private ShaderEffects _effects = ShaderEffects.None;
+    private bool _hidden;
     private double _time = DayCycle.Noon;
-    private (long Tick, float Rain, float Thunder, float Flash, int Style, Color Sky)? _applied;
+    private (long Tick, float Rain, float Thunder, float Flash, int Style, Color Sky, ShaderEffects Fx, bool Hidden)? _applied;
+    private Transform3D _sunRest;
+    private bool _sceneLightShades;
+    private Vector3 _lightDirection;
+    private static int _atlasSize;
     private static Shader? _domeShader, _celestialShader;
 
     /// <summary>Time of day 0–24,000 (6,000 noon, 12,000 sunset, 18,000 midnight); setting it keeps the day.</summary>
@@ -51,11 +57,43 @@ public partial class DayNight : Node3D
     public LightStyle Style => LightStyle.All[_styleIndex];
 
     /// <summary>Index into <see cref="LightStyle.All"/>: 0 原版, 1 柔和, 2 暖色夜晚, 3 不套用光照.</summary>
+    /// <summary>
+    /// Index into <see cref="LightStyle.All"/>: 0 原版, 1 柔和, 2 暖色夜晚, 3 不套用光照, 4 高品質, 5 高品質・電影感.
+    /// Choosing a style also sets <see cref="Effects"/> to that style's own (none for the first four).
+    /// </summary>
     public int StyleIndex
     {
         get => _styleIndex;
-        set { _styleIndex = Math.Clamp(value, 0, LightStyle.All.Count - 1); Update(); }
+        set
+        {
+            _styleIndex = Math.Clamp(value, 0, LightStyle.All.Count - 1);
+            _effects = Style.Effects ?? ShaderEffects.None;
+            Update();
+        }
     }
+
+    /// <summary>The 「光影效果」 switches in use; any lit style can take them. Changing them only sets uniforms.</summary>
+    public ShaderEffects Effects
+    {
+        get => _effects;
+        set { _effects = value; Update(); }
+    }
+
+    /// <summary>The effects that actually apply: none under 「不套用光照」.</summary>
+    public ShaderEffects ActiveEffects => Style.Enabled ? _effects : ShaderEffects.None;
+
+    /// <summary>
+    /// Set while the window shows nothing (minimised or hidden): the shadow map is not drawn then, since Godot would
+    /// otherwise render it every frame for no one.
+    /// </summary>
+    public bool Hidden
+    {
+        get => _hidden;
+        set { if (_hidden != value) { _hidden = value; Update(); } }
+    }
+
+    /// <summary>Whether the scene light currently casts shadows (for tests and the memory probe).</summary>
+    public bool CastsShadows => _sun is { ShadowEnabled: true };
 
     /// <param name="sun">Pixels of environment/sun.png and moon_phases.png from the client JAR; null draws plain discs.</param>
     internal void Configure(Godot.Environment environment, Weather weather, DirectionalLight3D? sunLight, Texture2D? sun, Texture2D? moon)
@@ -63,6 +101,10 @@ public partial class DayNight : Node3D
         _environment = environment;
         _weather = weather;
         _sun = sunLight;
+        if (sunLight is not null) _sunRest = sunLight.Transform;
+        // Without the client JAR (no sun texture either) the terrain uses shaded materials that need the scene light;
+        // with it every block and entity shader is lit by the light only for the 「光影效果」.
+        _sceneLightShades = sun is null;
         weather.SkyHandledElsewhere = true;
         LightingShader.Ensure();
         _domeShader ??= new Shader { Code = """
@@ -72,6 +114,8 @@ public partial class DayNight : Node3D
             uniform vec3 horizon : source_color;
             uniform vec4 glow : source_color;
             uniform vec3 sun_dir;
+            uniform vec3 light_dir = vec3(0.0, 1.0, 0.0);
+            uniform vec4 shafts : source_color = vec4(0.0);
             varying vec3 dir;
             void vertex() {
                 dir = VERTEX;
@@ -82,6 +126,19 @@ public partial class DayNight : Node3D
                 c = mix(c, horizon * 0.55, smoothstep(0.0, -0.35, d.y));
                 float toward = max(dot(normalize(vec3(d.x, 0.0, d.z) + 0.0001), normalize(vec3(sun_dir.x, 0.0, sun_dir.z) + 0.0001)), 0.0);
                 c = mix(c, glow.rgb, glow.a * pow(toward, 3.0) * (1.0 - smoothstep(0.0, 0.45, abs(d.y - 0.05))));
+                if (shafts.a > 0.0) {
+                    // 「光束」: soft rays fanning out from the sun or moon, and a halo; drawn in the sky only.
+                    vec3 s = normalize(light_dir);
+                    float facing = dot(d, s);
+                    if (facing > 0.0) {
+                        vec3 u = normalize(cross(s, abs(s.y) > 0.9 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0)));
+                        vec3 v = cross(s, u);
+                        float angle = atan(dot(d, v), dot(d, u)) + TIME * 0.01;
+                        float rays = 0.5 + 0.5 * sin(angle * 9.0 + 1.7 * sin(angle * 4.0)) * sin(angle * 13.0 - 0.8);
+                        float above = smoothstep(-0.12, 0.04, d.y);
+                        c += shafts.rgb * shafts.a * above * (pow(facing, 7.0) * rays * 0.45 + pow(facing, 60.0) * 0.6);
+                    }
+                }
                 ALBEDO = c;
             }
             """ };
@@ -212,14 +269,17 @@ public partial class DayNight : Node3D
         double rain = _weather.RainLevel, thunder = _weather.ThunderLevel, flash = _weather.Flash;
         var style = Style;
         // Whole ticks are enough: at 1× the light changes far too slowly to see a step.
-        var key = ((long)_time, (float)Math.Round(rain, 2), (float)Math.Round(thunder, 2), (float)Math.Round(flash, 2), _styleIndex, _weather.Sky);
+        var fx = ActiveEffects;
+        var key = ((long)_time, (float)Math.Round(rain, 2), (float)Math.Round(thunder, 2), (float)Math.Round(flash, 2), _styleIndex, _weather.Sky, fx, _hidden);
         if (_applied == key) return;
         _applied = key;
 
         double darken = style.Enabled ? DayCycle.SkyDarken(_time, rain, thunder) : 1;
         LightingShader.Apply(style, darken, flash);
         _weather.LightmapHandlesRain = style.Enabled;
-        _weather.ExtraFog = (float)style.Fog;
+        var look = style.Look;
+        double tilt = look?.SunTilt ?? (fx.Shadows ? 25 : 0);
+        _weather.ExtraFog = (float)(style.Fog + (fx.Haze ? SunLight.Haze(_time, rain, look?.HazeDensity ?? .0025) : 0));
 
         var sky = _weather.Sky;   // the weather's daytime horizon colour
         Color horizon, zenith;
@@ -246,16 +306,20 @@ public partial class DayNight : Node3D
             horizon = horizon.Lerp(new Color(glow.R, glow.G, glow.B), glow.A * .25f).Lerp(flashColor, flashBlend);
             zenith = zenith.Lerp(flashColor, flashBlend * .6f);
             _domeMaterial.SetShaderParameter("glow", glow);
-            var (sx, sy, sz) = DayCycle.SunDirection(_time);
+            var (sx, sy, sz) = SunLight.SunDirection(_time, tilt);
             _domeMaterial.SetShaderParameter("sun_dir", new Vector3((float)sx, (float)sy, (float)sz));
 
             _celestial.Visible = true;
-            _celestial.Basis = new Basis(Vector3.Back, (float)(DayCycle.CelestialAngle(_time) * Math.PI * 2)).Scaled(_celestial.Basis.Scale);
+            // The sun's circle, tilted toward the south when the style (or the shadows) ask for it; 0 is the game's.
+            _celestial.Basis = (new Basis(Vector3.Right, (float)(tilt * Math.PI / 180)) *
+                new Basis(Vector3.Back, (float)(DayCycle.CelestialAngle(_time) * Math.PI * 2))).Scaled(_celestial.Basis.Scale);
             float clear = 1 - (float)rain;   // the game fades sun, moon and stars out in rain
-            _sunMaterial.SetShaderParameter("color", new Color(1, 1, 1, clear));
+            // With 「泛光」 the sun and moon are drawn brighter than white, so the glow picks them up.
+            float sunBoost = fx.Bloom ? 2.4f : 1, moonBoost = fx.Bloom ? 1.5f : 1;
+            _sunMaterial.SetShaderParameter("color", new Color(sunBoost, sunBoost, sunBoost, clear));
             int phase = DayCycle.MoonPhase((long)_time);
             _moonMaterial.SetShaderParameter("uv_rect", new Vector4(phase % 4 * .25f, phase / 4 * .5f, .25f, .5f));
-            _moonMaterial.SetShaderParameter("color", new Color(1, 1, 1, clear));
+            _moonMaterial.SetShaderParameter("color", new Color(moonBoost, moonBoost, moonBoost, clear));
             float stars = (float)DayCycle.VisibleStars(_time, rain);
             _stars.Visible = stars > .005f;
             _starMaterial.SetShaderParameter("color", new Color(1, 1, 1, stars));
@@ -270,6 +334,102 @@ public partial class DayNight : Node3D
         _environment.AmbientLightEnergy = .7f * (.25f + .75f * day);
         var open = Lightmap.Color(15, 0, DayCycle.SkyFactor(darken, flash), Lightmap.SkyLightColor(darken, style), style);
         _weather.NightLight = (float)((open.R + open.G + open.B) / 3);
+        ApplyEffects(fx, look, tilt, rain, thunder, zenith, horizon, day);
         _weather.Refresh();
+    }
+
+    /// <summary>
+    /// The 「光影效果」: the shadow-casting light, the effect globals, the sky's shafts, and the Environment's glow,
+    /// tonemap, colour grade and haze. Only uniforms, light and Environment properties change here.
+    /// </summary>
+    private void ApplyEffects(ShaderEffects fx, ShaderLook? look, double tilt, double rain, double thunder, Color zenith, Color horizon, float day)
+    {
+        if (_environment is null || _weather is null) return;
+        var light = SunLight.Shadow(_time, rain, thunder, tilt, look?.ShadowDepth ?? .5);
+        var visible = SunLight.Shadow(_time, rain, thunder, tilt);   // how much the sun shows, for the glint on water
+        var direction = new Vector3((float)light.X, (float)light.Y, (float)light.Z).Normalized();
+        var color = new Vector3((float)light.Color.R, (float)light.Color.G, (float)light.Color.B);
+        var settings = ShadowSettings.For(fx.Quality);
+        bool shadows = fx.Shadows && light.Strength > .01 && !_hidden && _sun is not null;
+        if (_sun is not null)
+        {
+            if (shadows)
+            {
+                SetAtlas(settings.AtlasSize);
+                _sun.ShadowEnabled = true;
+                _sun.DirectionalShadowMode = settings.Splits > 1 ? DirectionalLight3D.ShadowMode.Parallel2Splits : DirectionalLight3D.ShadowMode.Orthogonal;
+                _sun.DirectionalShadowMaxDistance = (float)settings.Distance;
+                _sun.DirectionalShadowBlendSplits = settings.Splits > 1;
+                _sun.DirectionalShadowFadeStart = .85f;
+                _sun.ShadowBias = .03f;
+                _sun.ShadowNormalBias = 1.2f;
+                _sun.LightColor = new Color(color.X, color.Y, color.Z);
+                _sun.LightEnergy = Mathf.Max(.8f * day, .02f);
+                // Turn the light only in steps of about a quarter degree: at 1× that is every second or so, and the
+                // shadow edges do not crawl a little every frame.
+                var stepped = (direction * 230).Round() / 230;
+                if (!stepped.IsEqualApprox(_lightDirection))
+                {
+                    _lightDirection = stepped;
+                    var forward = -stepped.Normalized();
+                    _sun.GlobalBasis = Basis.LookingAt(forward, Mathf.Abs(forward.Z) > .95f ? Vector3.Up : Vector3.Back);
+                }
+            }
+            else if (_sun.ShadowEnabled || _lightDirection != Vector3.Zero)
+            {
+                _sun.ShadowEnabled = false;
+                _sun.Transform = _sunRest;
+                _sun.LightColor = Colors.White;
+                _lightDirection = Vector3.Zero;
+                SetAtlas(0);
+            }
+        }
+        // Hidden when nothing needs it (with the JAR it only serves the shadows and the haze's sun scatter).
+        if (_sun is not null) _sun.Visible = shadows || fx.Haze || _sceneLightShades;
+        // The block and entity materials take their lit shader variant only while there is a shadow to draw, and
+        // the variant with wind and glow only while one of those is on.
+        LightingShader.SetVariant(shadows, fx.Waving || fx.Bloom);
+        float glint = fx.Water ? (float)(visible.Strength * (visible.Moon ? .25 : 1)) : 0;
+        LightingShader.ApplyEffects(shadows ? (float)light.Strength : 0, color, direction,
+            fx.Waving ? (float)SunLight.Wind(rain, thunder) : 0, fx.Bloom ? 1 : 0, fx.Water ? 1 : 0, glint, zenith, horizon);
+
+        float shafts = fx.SunShafts ? (float)SunLight.Shafts(_time, rain) : 0;
+        _domeMaterial.SetShaderParameter("light_dir", direction);
+        _domeMaterial.SetShaderParameter("shafts", new Color(color.X, color.Y * .95f, color.Z * .85f, shafts));
+
+        // Glow on what is brighter than white (the boosted sun, emissive blocks, lava, the glint on water).
+        _environment.GlowEnabled = fx.Bloom;
+        if (fx.Bloom)
+        {
+            _environment.GlowIntensity = (float)(look?.GlowIntensity ?? .6);
+            _environment.GlowStrength = 1;
+            _environment.GlowBloom = (float)(look?.GlowBloom ?? 0);
+            _environment.GlowHdrThreshold = 1;
+            _environment.GlowBlendMode = Godot.Environment.GlowBlendModeEnum.Additive;
+        }
+        _environment.FogSunScatter = fx.Haze ? .3f : 0;
+        // Tonemap and grade belong to the high-quality styles; the grade also keeps the tonemap in Godot's
+        // post-process pass, where the sun pass (added in sRGB) is already summed.
+        _environment.TonemapMode = look?.Tonemap switch
+        {
+            ShaderTonemap.Filmic => Godot.Environment.ToneMapper.Filmic,
+            ShaderTonemap.Aces => Godot.Environment.ToneMapper.Aces,
+            _ => Godot.Environment.ToneMapper.Linear
+        };
+        _environment.TonemapExposure = (float)(look?.Exposure ?? 1);
+        _environment.TonemapWhite = (float)(look?.White ?? 1);
+        _weather.Grade = look is null ? null : ((float)look.Brightness, (float)look.Contrast, (float)look.Saturation);
+    }
+
+    /// <summary>
+    /// Sizes the shared directional shadow map; 0 lets go of it (Godot frees the texture when the size changes and
+    /// makes it again only for a light that casts shadows).
+    /// </summary>
+    private static void SetAtlas(int size)
+    {
+        int wanted = size > 0 ? size : 256;
+        if (_atlasSize == wanted || (size == 0 && _atlasSize == 0)) return;
+        _atlasSize = wanted;
+        RenderingServer.DirectionalShadowAtlasSetSize(wanted, true);
     }
 }

@@ -13,19 +13,92 @@ public static class TexturedMeshBuilder
         var mesh=meshes[^1];mesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles,arrays);
         mesh.SurfaceSetMaterial(mesh.GetSurfaceCount()-1,material);
     }
-    private static readonly Shader?[] BlockShaders=new Shader?[4];
+    /// <summary>The fixed variants of each block shader (see <see cref="LightingShader.SetVariant"/>).</summary>
+    internal enum BlockVariant { Plain, Effects, Lit }
+    private static readonly Shader?[] BlockShaders=new Shader?[12];
     /// <summary>
     /// One shader per combination of animated/still and blended/opaque, shared by every block texture. A shader of
     /// its own for each texture made the graphics driver compile and keep hundreds of identical programs.
+    /// Each of the four comes in three fixed variants: plain (exactly the shader of before), unshaded with wind and
+    /// glow, and lit, used only while the sun casts shadows. The lit one writes the colour as EMISSION with ambient
+    /// light off, so it gives the same colour, and the sun adds its light in <c>light()</c>. Materials switch with
+    /// <see cref="LightingShader.SetVariant"/>; nothing is compiled per material or rebuild.
     /// </summary>
-    private static Shader BlockShader(bool animated,bool blend)
+    internal static Shader BlockShader(bool animated,bool blend,BlockVariant variant)
     {
-        int index=(animated?1:0)|(blend?2:0);
+        int index=(animated?1:0)|(blend?2:0)|((int)variant<<2);
         if(BlockShaders[index] is {} shader && GodotObject.IsInstanceValid(shader))return shader;
         LightingShader.Ensure();
-        // The light levels ride in the integer part of UV (see LightUV) and are taken out again per vertex.
-        return BlockShaders[index]=new Shader { Code="shader_type spatial; render_mode unshaded, cull_disabled;\nuniform sampler2D tex : source_color, "+(animated?"filter_nearest":"filter_nearest_mipmap")+", repeat_disable; uniform float frames=1.0; uniform float frame_time=1.0; uniform float opacity=1.0;"+LightingShader.Code+"varying vec3 light;\nvoid vertex(){ vec2 level=floor(UV/4.0); UV-=level*4.0+1.0; light=sb_lightmap(level.x/60.0,level.y/60.0); }\nvoid fragment(){ float frame=mod(floor(TIME/frame_time),frames); vec2 uv=vec2(UV.x,(clamp(UV.y,0.00001,0.99999)+frame)/frames); vec4 t=texture(tex,uv); if(t.a<0.1)discard; ALBEDO=t.rgb*COLOR.rgb*light;"+(blend?" ALPHA=t.a*opacity;":"")+" }" };
+        bool lit=variant==BlockVariant.Lit;
+        // The light levels ride in the integer part of UV (see LightUV) and are taken out again per vertex; the face
+        // axis, wind and glow flags ride in the vertex colour's alpha (see VertexFlags).
+        string header="shader_type spatial;\nrender_mode "+(lit?"cull_disabled, ambient_light_disabled, specular_disabled":"unshaded, cull_disabled")+";\n"+
+            "uniform sampler2D tex : source_color, "+(animated?"filter_nearest":"filter_nearest_mipmap")+", repeat_disable; uniform float frames=1.0; uniform float frame_time=1.0; uniform float opacity=1.0;";
+        if(variant==BlockVariant.Plain)
+            return BlockShaders[index]=new Shader { Code=header+LightingShader.Code+"varying vec3 light;\nvoid vertex(){ vec2 level=floor(UV/4.0); UV-=level*4.0+1.0; light=sb_lightmap(level.x/60.0,level.y/60.0); }\nvoid fragment(){ float frame=mod(floor(TIME/frame_time),frames); vec2 uv=vec2(UV.x,(clamp(UV.y,0.00001,0.99999)+frame)/frames); vec4 t=texture(tex,uv); if(t.a<0.1)discard; ALBEDO=t.rgb*COLOR.rgb*light;"+(blend?" ALPHA=t.a*opacity;":"")+" }" };
+        return BlockShaders[index]=new Shader { Code=header+
+            LightingShader.Code+(lit?"""
+            varying vec3 sb_base;
+            varying vec3 sb_extra;
+            varying float sb_slanted;
+            varying flat float sb_emissive;
+            void vertex() {
+                vec2 level = floor(UV / 4.0);
+                UV -= level * 4.0 + 1.0;
+                float code = floor((1.0 - COLOR.a) * 255.0 + 0.5);
+                float axis = mod(code, 8.0);
+                float wave = mod(floor(code / 8.0), 16.0);
+                sb_emissive = step(127.5, code);
+                sb_slanted = axis < 0.5 ? 1.0 : 0.0;
+                NORMAL = sb_axis(axis);
+                if (wave > 0.5) VERTEX += sb_wave_offset(wave, (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz, TIME);
+                vec3 base, extra;
+                sb_sun_split(level.x / 60.0, level.y / 60.0, base, extra);
+                sb_base = base;
+                sb_extra = extra;
+            }
+            void fragment() {
+                float frame = mod(floor(TIME / frame_time), frames);
+                vec2 uv = vec2(UV.x, (clamp(UV.y, 0.00001, 0.99999) + frame) / frames);
+                vec4 t = texture(tex, uv);
+                if (t.a < 0.1) discard;
+                vec3 c = t.rgb * COLOR.rgb;
+                float glow = sb_emissive * sb_glow * smoothstep(0.55, 0.95, max(t.r, max(t.g, t.b)));
+                EMISSION = c * sb_base * (1.0 + glow);
+                ALBEDO = c;
+                // The face as seen (no normals in the vertex buffer): from screen-space derivatives, toward the camera.
+                vec3 n = normalize(cross(dFdx(VERTEX), dFdy(VERTEX)));
+                NORMAL = dot(n, VERTEX) > 0.0 ? -n : n;
+            """:"""
+            varying vec3 sb_base;
+            varying flat float sb_emissive;
+            void vertex() {
+                vec2 level = floor(UV / 4.0);
+                UV -= level * 4.0 + 1.0;
+                sb_base = sb_lightmap(level.x / 60.0, level.y / 60.0);
+                // Shadows are off in this variant (the sun split is then the plain lightmap); flags only for wind and glow.
+                float code = floor((1.0 - COLOR.a) * 255.0 + 0.5);
+                float wave = mod(floor(code / 8.0), 16.0);
+                sb_emissive = step(127.5, code);
+                if (wave > 0.5) VERTEX += sb_wave_offset(wave, (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz, TIME);
+            }
+            void fragment() {
+                float frame = mod(floor(TIME / frame_time), frames);
+                vec2 uv = vec2(UV.x, (clamp(UV.y, 0.00001, 0.99999) + frame) / frames);
+                vec4 t = texture(tex, uv);
+                if (t.a < 0.1) discard;
+                ALBEDO = t.rgb * COLOR.rgb * sb_base;
+                ALBEDO *= 1.0 + sb_emissive * sb_glow * smoothstep(0.55, 0.95, max(t.r, max(t.g, t.b)));
+            """)+(blend?"    ALPHA = t.a * opacity;\n":"")+"""
+            }
+            """+(lit?"""
+            void light() {
+                float facing = sb_slanted > 0.5 ? 1.0 : clamp(dot(NORMAL, LIGHT) * 3.0, 0.0, 1.0);
+                DIFFUSE_LIGHT += sb_sun_light(ALBEDO, sb_base, sb_extra, ATTENUATION * facing);
+            }
+            """:"") };
     }
+
     /// <summary>
     /// Texture coordinates carrying the light: u + 1 + 4 × (sky × 4) and v + 1 + 4 × (block × 4). Model UVs stay within
     /// 0–1 and smoothed levels are quarter steps, so the block shader recovers both exactly per vertex. This costs no
@@ -193,6 +266,7 @@ public static class TexturedMeshBuilder
         {
             var (voxel,shape)=pair;bool liquid=voxel.Id is "minecraft:water" or "minecraft:lava";
             int emission=BlockLighting.Emission(voxel.Id,voxel.Properties);byte own=L(position);
+            var wave=VertexFlags.Kind(voxel.Id,voxel.Properties);
             foreach(var quad in shape.Faces)
             {
                 if(quad.Cull is Vector3I direction)
@@ -212,6 +286,7 @@ public static class TexturedMeshBuilder
                 bool insideFluid=liquid&&occupied.TryGetValue(position+Vector3I.Up,out var above)&&above.Block.Id==voxel.Id;
                 // Faces on the block's boundary take the light of the cell they look into (smoothed per corner below);
                 // the others take the block's own cell.
+                int axis=VertexFlags.Axis(quad.Normal.X,quad.Normal.Y,quad.Normal.Z);
                 byte flat;
                 if(quad.Cull is Vector3I front)flat=BlockLighting.Flat(L(position+front),own);
                 else{var along=position+Round(quad.Normal);flat=BlockLighting.Inner(own,L(along),!Solid(along));}
@@ -234,7 +309,8 @@ public static class TexturedMeshBuilder
                     // Small face offset prevents grass overlay z-fighting.
                     batch.Vertices.Add((Vector3)(position-origin)+point+(quad.Overlay?normal*0.0008f:Vector3.Zero));
                     batch.UV.Add(LightUV(quad.UV[i],sky,blockLight));
-                    var color=tint*(shade*ao);color.A=1;batch.Colors.Add(color);
+                    // Alpha: face axis, wind and glow for the 「光影效果」 (1 = none; see VertexFlags).
+                    var color=tint*(shade*ao);color.A=VertexFlags.Alpha(VertexFlags.Pack(axis,VertexFlags.Wave(wave,quad.Points[i].Y),emission>0));batch.Colors.Add(color);
                 }
                 batch.Indices.AddRange([start,start+1,start+2,start,start+2,start+3]);
             }
@@ -256,7 +332,9 @@ public static class TexturedMeshBuilder
             Material? material=null;
             if(materials is null || !materials.TryGetValue(key,out material))
             {
-                var created=new ShaderMaterial { Shader=BlockShader(texture.Frames>1,blend) };created.SetShaderParameter("tex",texture.Texture);created.SetShaderParameter("frames",texture.Frames);created.SetShaderParameter("frame_time",texture.FrameTime);created.SetShaderParameter("opacity",key.EndsWith("|water")?0.72f:1f);
+                bool animated=texture.Frames>1;
+                var created=new ShaderMaterial();
+                LightingShader.Track(created,BlockShader(animated,blend,BlockVariant.Plain),BlockShader(animated,blend,BlockVariant.Effects),BlockShader(animated,blend,BlockVariant.Lit));created.SetShaderParameter("tex",texture.Texture);created.SetShaderParameter("frames",texture.Frames);created.SetShaderParameter("frame_time",texture.FrameTime);created.SetShaderParameter("opacity",key.EndsWith("|water")?0.72f:1f);
                 material=created;
                 if(materials is not null)materials[key]=created;
             }

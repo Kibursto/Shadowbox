@@ -54,6 +54,95 @@ Check(warm.R - warm.B > torch.R - torch.B, "warm night style makes torches warme
 Check(Map(0, 0, DayCycle.Midnight, LightStyle.Off) == (1, 1, 1), "no-lighting style is the old look");
 Check(Lightmap.Brightness(0) == 0 && Lightmap.Brightness(1) == 1 && Near(Lightmap.Brightness(.5), .2), "brightness curve");
 
+// 「光影效果」 (shader-pack-like styles): the first four styles are untouched, the new ones are opt-in.
+foreach (var style in new[] { LightStyle.Vanilla, LightStyle.Soft, LightStyle.WarmNight, LightStyle.Off })
+    Check(style.Effects is null && style.Look is null, $"{style.Name} has no effects (looks exactly as before)");
+Check(LightStyle.All[0] == LightStyle.Vanilla && LightStyle.All[3] == LightStyle.Off && LightStyle.All[4] == LightStyle.HighQuality
+    && LightStyle.All[5] == LightStyle.Cinematic, "style indices kept, new styles appended");
+Check(LightStyle.MenuOrder.Order().SequenceEqual(Enumerable.Range(0, LightStyle.All.Count)) && LightStyle.MenuOrder[^1] == 3,
+    "menu lists every style once, 不套用光照 last");
+Check(LightStyle.HighQuality.Effects == ShaderEffects.All && LightStyle.Cinematic.Effects!.Shadows, "high-quality styles turn the effects on");
+Check(LightStyle.HighQuality with { NightTint = (1, 1, 1), Effects = null, Look = null, Name = "原版" } == LightStyle.Vanilla,
+    "高品質 keeps the vanilla lightmap (only a bluer night)");
+Check(!ShaderEffects.None.Any && ShaderEffects.All.Any, "effects none/all");
+Check(ShaderEffects.None.With("shadows,high") == ShaderEffects.None with { Shadows = true, Quality = ShadowQuality.High }, "effect spec on");
+Check(ShaderEffects.All.With("-bloom,-haze,low") == ShaderEffects.All with { Bloom = false, Haze = false, Quality = ShadowQuality.Low }, "effect spec off");
+Check(ShaderEffects.All.With("none") == ShaderEffects.None && ShaderEffects.None.With("all") == ShaderEffects.All, "effect spec none/all");
+Check(ShadowSettings.For(ShadowQuality.Low).AtlasSize == 512 && ShadowSettings.For(ShadowQuality.Medium).AtlasSize == 2048 &&
+    ShadowSettings.For(ShadowQuality.High).AtlasSize == 4096, "shadow map sizes 512/2048/4096");
+Check(ShadowSettings.For(ShadowQuality.Low).Distance < ShadowSettings.For(ShadowQuality.Medium).Distance &&
+    ShadowSettings.For(ShadowQuality.Medium).Distance < ShadowSettings.For(ShadowQuality.High).Distance, "shadow reach grows with quality");
+Check(ShadowSettings.For(ShadowQuality.High).Bytes == 32L << 20 && ShadowSettings.For(ShadowQuality.Medium).Bytes == 8L << 20, "shadow map memory");
+
+// Shadow strength against time and weather.
+var noonShadow = SunLight.Shadow(DayCycle.Noon, 0, 0, 25);
+Check(!noonShadow.Moon && noonShadow.Strength > .99 && noonShadow.Y > .85 && noonShadow.Z > .3, $"noon: full sun shadow, tilted south ({noonShadow})");
+Check(SunLight.Shadow(DayCycle.Noon, 0, 0, 0).Z == 0, "no tilt: the game's east-west circle");
+int horizonTicks = 0;
+for (long t = 0; t < DayCycle.DayLength; t += 10)
+    if (Math.Abs(DayCycle.SunDirection(t).Y) < .02) { horizonTicks++; Check(SunLight.Shadow(t, 0, 0, 25).Strength < .02, $"no shadow while the sun or moon is on the horizon ({t})"); }
+Check(horizonTicks > 4, "the sun crosses the horizon twice a day");
+Check(SunLight.Shadow(DayCycle.Sunset + 300, 0, 0, 25).Strength < SunLight.Shadow(DayCycle.Sunset - 2500, 0, 0, 25).Strength,
+    "shadows weaken as the sun gets low");
+var moonShadow = SunLight.Shadow(DayCycle.Midnight, 0, 0, 25);
+Check(moonShadow.Moon && moonShadow.Y > .85 && moonShadow.Strength is > .3 and < .7, $"midnight: weaker moon shadow from above ({moonShadow})");
+Check(moonShadow.Color.B > moonShadow.Color.R && noonShadow.Color.R >= noonShadow.Color.B, "moonlight bluish, sunlight warm");
+var lowSun = SunLight.Shadow(DayCycle.Sunset + 300, 0, 0, 25);
+Check(lowSun.Color.B < noonShadow.Color.B - .2, "low sun is orange");
+Check(SunLight.Shadow(DayCycle.Noon, 1, 0, 25).Strength is > 0 and < .15, "rain mostly takes the shadows away");
+Check(SunLight.Shadow(DayCycle.Noon, 1, 1, 25).Strength == 0, "a thunderstorm has no shadows");
+Check(SunLight.Shadow(DayCycle.Noon, .5, 0, 25).Strength < noonShadow.Strength, "shadows fade while rain comes in");
+Check(Near(SunLight.Shadow(DayCycle.Noon, 0, 0, 25, .5).Strength, .5), "the style's shadow depth scales the strength");
+for (long t = 0; t < DayCycle.DayLength; t += 250)
+{
+    var sh = SunLight.Shadow(t, 0, 0, 25);
+    Check(sh.Y >= -1e-9 && sh.Strength is >= 0 and <= 1, $"the shadow light is always above the horizon ({t})");
+}
+Check(SunLight.Wind(0, 0) == 1 && SunLight.Wind(1, 0) > 1.5 && SunLight.Wind(1, 1) > SunLight.Wind(1, 0), "wind stronger in rain and thunder");
+Check(SunLight.Haze(DayCycle.Sunrise + 300, 0, .002) > SunLight.Haze(DayCycle.Noon, 0, .002) && SunLight.Haze(DayCycle.Noon, 1, .002) == 0,
+    "haze thicker at dawn, none in rain");
+Check(SunLight.Shafts(DayCycle.Sunset - 300, 0) > SunLight.Shafts(DayCycle.Noon, 0) && SunLight.Shafts(DayCycle.Sunset - 300, 1) == 0 &&
+    SunLight.Shafts(DayCycle.Midnight, 0) < .25, "sun shafts strongest with a low sun, none in rain, faint at night");
+
+// The shadow split of the lightmap (what the block shader computes per vertex).
+double DarkenAt(long t) => DayCycle.SkyDarken(t);
+var noSplit = SunLight.Split(15, 0, DayCycle.SkyFactor(1), Lightmap.SkyLightColor(1, vanilla), vanilla, 0, (1, 1, 1));
+Check(noSplit.Base == Map(15, 0, DayCycle.Noon, vanilla) && noSplit.Extra == (0, 0, 0), "shadows off: the plain lightmap");
+var split = SunLight.Split(15, 0, DayCycle.SkyFactor(1), Lightmap.SkyLightColor(1, vanilla), vanilla, .5, (1, 1, 1));
+Check(Near(split.Base.R, noSplit.Base.R * .5, .02) && Near(split.Base.R + split.Extra.R, noSplit.Base.R, 1e-9),
+    $"open air at noon: shadow keeps half, sun adds it back ({split})");
+var caveSplit = SunLight.Split(0, 0, DayCycle.SkyFactor(1), Lightmap.SkyLightColor(1, vanilla), vanilla, .5, (1, 1, 1));
+Check(caveSplit.Extra == (0, 0, 0) && caveSplit.Base == Map(0, 0, DayCycle.Noon, vanilla), "no sky light (caves, indoors): no sun at all");
+var torchSplit = SunLight.Split(15, 14, DayCycle.SkyFactor(1), Lightmap.SkyLightColor(1, vanilla), vanilla, .5, (1, 1, 1));
+Check(torchSplit.Base.R > split.Base.R + .1, "a torch keeps a shadowed wall lit");
+var nightSplit = SunLight.Split(15, 0, DayCycle.SkyFactor(DarkenAt(DayCycle.Midnight)), Lightmap.SkyLightColor(DarkenAt(DayCycle.Midnight), vanilla),
+    vanilla, moonShadow.Strength * .5, moonShadow.Color);
+Check(nightSplit.Extra.B > nightSplit.Extra.R && nightSplit.Base.R < noSplit.Base.R, "moonlight adds a bluish light at night");
+Check(SunLight.Split(15, 0, 1, (1, 1, 1), LightStyle.Off, .5, (1, 1, 1)).Extra == (0, 0, 0), "no shadows under 不套用光照");
+
+// Vertex flags in the vertex colour's alpha.
+Check(VertexFlags.Axis(0, 1, 0) == 3 && VertexFlags.Axis(0, 0, -1) == 6 && VertexFlags.Axis(-1, 0, 0) == 2 && VertexFlags.Axis(.7, 0, .7) == 0,
+    "face axis codes (slanted plant crosses: 0)");
+for (int axis = 0; axis <= 6; axis++)
+for (int wave = 0; wave <= 15; wave++)
+foreach (bool glow in new[] { false, true })
+{
+    byte code = VertexFlags.Pack(axis, wave, glow);
+    Check(VertexFlags.Unpack(code) == (axis, wave, glow), "flag round trip");
+    Check(Math.Abs(Math.Round((1 - VertexFlags.Alpha(code)) * 255) - code) < .01, "flag survives 8-bit alpha");
+}
+Check(VertexFlags.Alpha(0) == 1, "no flags = the old alpha of 1");
+Check(VertexFlags.Kind("minecraft:oak_leaves") == WaveKind.Leaves && VertexFlags.Kind("minecraft:short_grass") == WaveKind.Plant &&
+    VertexFlags.Kind("minecraft:wheat") == WaveKind.Plant && VertexFlags.Kind("minecraft:poppy") == WaveKind.Plant &&
+    VertexFlags.Kind("minecraft:vine") == WaveKind.Hanging && VertexFlags.Kind("minecraft:stone") == WaveKind.None &&
+    VertexFlags.Kind("minecraft:oak_sapling") == WaveKind.Plant, "which blocks wave");
+Check(VertexFlags.Kind("minecraft:tall_grass", new Dictionary<string, string> { ["half"] = "upper" }) == WaveKind.TallUpper &&
+    VertexFlags.Kind("minecraft:tall_grass", new Dictionary<string, string> { ["half"] = "lower" }) == WaveKind.TallLower, "two-block plants");
+Check(VertexFlags.Wave(WaveKind.Plant, 0) == 0 && VertexFlags.Sway(VertexFlags.Wave(WaveKind.Plant, 1)) == 1, "plants rooted at the bottom, sway at the top");
+Check(Near(VertexFlags.Sway(VertexFlags.Wave(WaveKind.TallLower, 1)), VertexFlags.Sway(VertexFlags.Wave(WaveKind.TallUpper, 0)), .01),
+    "the two halves of a tall plant meet");
+Check(VertexFlags.Wave(WaveKind.Leaves, .3) == VertexFlags.Leaves && VertexFlags.Wave(WaveKind.None, 1) == 0, "leaves move as a whole; stone not at all");
+
 // Face light choice.
 Check(BlockLighting.Pack(15, 3) == 0xF3 && BlockLighting.Sky(0xF3) == 15 && BlockLighting.Block(0xF3) == 3, "packing");
 var open = BlockLighting.Corner(0xF0, 0xF0, 0xF0, 0xF0, true, true);
@@ -118,7 +207,7 @@ try
     Check(new AreaSelection("overworld", AreaSelection.Square(0, 0, 8), false, 0, 95).HeightFraction == .25, "height share of the range");
 }
 finally { Directory.Delete(levelFolder, true); }
-Console.WriteLine($"PASS: {passed} checks — day cycle, lightmap, styles, face light, emission, stored light lookup, area helpers");
+Console.WriteLine($"PASS: {passed} checks — day cycle, lightmap, styles, shader effects (shadows, wind, haze, flags), face light, emission, stored light lookup, area helpers");
 
 void WriteChunk()
 {

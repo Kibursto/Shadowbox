@@ -83,34 +83,47 @@ internal sealed class EntityMeshBuilder(int textureWidth, int textureHeight)
         mesh.SurfaceSetMaterial(mesh.GetSurfaceCount() - 1, material);
     }
 
-    private static readonly Shader?[] SkinShaders = new Shader?[2];
+    private static readonly Shader?[] SkinShaders = new Shader?[4];
 
     /// <summary>
     /// The one entity shader (alpha-cut, or blended for see-through skins like the slime's shell), shared by every
     /// entity material. Light: MultiMesh custom data for materials marked per_instance (mobs, sampled where they
     /// stand; see <see cref="UseInstanceLight"/>), else the vertex colour (r sky, g = 1 − block; block entities),
     /// which is white, i.e. daylight, on meshes without colours. Darkens with the time of day like blocks.
+    /// Unshaded, plus a lit variant used only while the sun casts shadows (see TexturedMeshBuilder.BlockShader).
     /// </summary>
-    private static Shader SkinShader(bool blend)
+    private static Shader SkinShader(bool blend, bool lit)
     {
-        int index = blend ? 1 : 0;
+        int index = (blend ? 1 : 0) | (lit ? 2 : 0);
         if (SkinShaders[index] is { } shader && GodotObject.IsInstanceValid(shader)) return shader;
         LightingShader.Ensure();
-        return SkinShaders[index] = new Shader { Code = "shader_type spatial;\nrender_mode unshaded, cull_disabled" + (blend ? ", depth_draw_opaque" : "") + ";\n" +
+        return SkinShaders[index] = new Shader { Code = "shader_type spatial;\nrender_mode " +
+            (lit ? "cull_disabled, ambient_light_disabled, specular_disabled" : "unshaded, cull_disabled") + (blend ? ", depth_draw_opaque" : "") + ";\n" +
             "uniform sampler2D tex : source_color, filter_nearest; uniform bool textured = true; uniform bool per_instance = false; uniform vec4 albedo : source_color = vec4(1.0);" +
             LightingShader.Code + """
-            varying vec3 light;
+            varying vec3 sb_base;
+            """ + (lit ? """
+            varying vec3 sb_extra;
             void vertex() {
                 vec2 l = per_instance ? INSTANCE_CUSTOM.rg : vec2(COLOR.r, 1.0 - COLOR.g);
-                light = sb_lightmap(l.x, l.y);
+                vec3 base, extra;
+                sb_sun_split(l.x, l.y, base, extra);
+                sb_base = base;
+                sb_extra = extra;
             }
+            """ : """
+            void vertex() {
+                vec2 l = per_instance ? INSTANCE_CUSTOM.rg : vec2(COLOR.r, 1.0 - COLOR.g);
+                sb_base = sb_lightmap(l.x, l.y);
+            }
+            """) + """
             void fragment() {
                 vec4 t = textured ? texture(tex, UV) : vec4(1.0);
                 t *= albedo;
-            """ + (blend ? "    ALPHA = t.a;\n" : "    if (t.a < 0.1) discard;\n") + """
-                ALBEDO = t.rgb * light;
-            }
-            """ };
+            """ + (blend ? "    ALPHA = t.a;\n" : "    if (t.a < 0.1) discard;\n") +
+            (lit ? "    EMISSION = t.rgb * sb_base;\n    ALBEDO = t.rgb;\n}\n" +
+                "void light() {\n    DIFFUSE_LIGHT += sb_sun_light(ALBEDO, sb_base, sb_extra, ATTENUATION * clamp(dot(NORMAL, LIGHT) * 3.0, 0.0, 1.0));\n}\n"
+                : "    ALBEDO = t.rgb * sb_base;\n}\n") };
     }
 
     /// <summary>Makes the entity materials of these meshes take their light from MultiMesh custom data.</summary>
@@ -126,7 +139,10 @@ internal sealed class EntityMeshBuilder(int textureWidth, int textureHeight)
     /// <param name="tint">Multiplies the texture (the sheep's wool colour); see-through when its alpha is below 1.</param>
     public static ShaderMaterial Skin(Texture2D? texture, Color? fallback = null, Color? tint = null)
     {
-        var material = new ShaderMaterial { Shader = SkinShader(tint is { A: < 1 }) };
+        bool blend = tint is { A: < 1 };
+        var material = new ShaderMaterial();
+        var plain = SkinShader(blend, false);
+        LightingShader.Track(material, plain, plain, SkinShader(blend, true));
         if (texture is not null) material.SetShaderParameter("tex", texture);
         material.SetShaderParameter("textured", texture is not null);
         material.SetShaderParameter("albedo", texture is null ? tint ?? fallback ?? Colors.Gray : tint ?? Colors.White);

@@ -53,6 +53,55 @@ public partial class SavedContentsSmoke : Node
             Check(!slider.Editable && All(preview).OfType<Label>().Single(l => l.Text == "此風格不分日夜").Visible, "Time row not greyed out without lighting");
             preview.SetLightStyle(0);
             Check(slider.Editable, "Time row stays greyed out");
+            // 「光影效果」: opt-in. 原版 has no shadow or glow; 高品質 turns them on with uniforms and Environment
+            // settings and a swap among fixed shader variants (no mesh rebuild); each switch works on its own.
+            preview.SetTime(DayCycle.Noon, false);
+            var environment = All(preview).OfType<WorldEnvironment>().Single().Environment;
+            var blockShaders = SceneShaders(preview);
+            Check(blockShaders.Count > 0 && blockShaders.All(sh => !sh.Code.Contains("VERTEX += sb_wave_offset") && !sh.Code.Contains("void light()")),
+                "原版 does not use the plain shaders of before");
+            Check(!preview.DayNight.CastsShadows && !environment.GlowEnabled && environment.TonemapMode == Godot.Environment.ToneMapper.Linear,
+                "原版 has shadows or glow");
+            int rebuilds = preview.VisualRebuilds;
+            preview.SetLightStyle(4);
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            Check(preview.DayNight.ActiveEffects == ShaderEffects.All, "高品質 does not turn the effects on");
+            Check(preview.DayNight.CastsShadows && environment.GlowEnabled, "高品質 casts no shadow or has no glow");
+            Check(preview.VisualRebuilds == rebuilds, "Changing the style rebuilt the scene");
+            var boxes = All(preview).OfType<CheckBox>().ToDictionary(b => b.Text);
+            foreach (var name in new[] { "陰影", "植物擺動", "水面", "泛光", "光束", "薄霧" })
+                Check(boxes.TryGetValue(name, out var box) && box.ButtonPressed, $"No 「{name}」 switch, or it is off under 高品質");
+            var lit = SceneShaders(preview);
+            Check(lit.Count == blockShaders.Count && lit.All(sh => sh.Code.Contains("void light()")), "Shadows do not switch to the lit shader variants");
+            boxes["陰影"].ButtonPressed = false;
+            Check(!preview.DayNight.CastsShadows && !preview.DayNight.Effects.Shadows && environment.GlowEnabled, "The shadow switch did not work alone");
+            boxes["泛光"].ButtonPressed = false;
+            Check(!environment.GlowEnabled, "The glow switch did not work");
+            preview.SetLightStyle(3);
+            Check(boxes["陰影"].Disabled && !preview.DayNight.CastsShadows && !environment.GlowEnabled, "Effects stay on under 不套用光照");
+            preview.SetLightStyle(0);
+            Check(!boxes["陰影"].Disabled && !boxes["陰影"].ButtonPressed && !preview.DayNight.CastsShadows && !environment.GlowEnabled,
+                "Back to 原版 leaves effects on");
+            preview.SetEffects(ShaderEffects.None with { Shadows = true });
+            Check(preview.DayNight.CastsShadows && boxes["陰影"].ButtonPressed, "Shadows cannot be added to 原版");
+            preview.DayNight.Hidden = true;
+            Check(!preview.DayNight.CastsShadows, "A minimised window still draws the shadow map");
+            preview.DayNight.Hidden = false;
+            preview.SetEffects(ShaderEffects.None with { Waving = true });
+            var waving = SceneShaders(preview);
+            if (resources is not null)
+                Check(waving.Any(sh => sh.Code.Contains("VERTEX += sb_wave_offset")) && waving.All(sh => !sh.Code.Contains("void light()")),
+                    "Wind alone does not switch to the unshaded variant with wind");
+            preview.SetLightStyle(0);
+            var after = SceneShaders(preview);
+            Check(after.SetEquals(blockShaders) && after.Count <= 6 && after.All(sh => sh.Code.Contains("unshaded")),
+                $"原版 does not go back to the plain shaders of before ({blockShaders.Count} before, {after.Count} after)");
+            if (resources is not null)
+            {
+                var colors = preview.PreviewMesh.SurfaceGetArrays(0)[(int)Mesh.ArrayType.Color].AsColorArray();
+                Check(colors.Any(c => c.A < 1), "Terrain vertices carry no face axis (vertex colour alpha)");
+            }
+            preview.SetTime(DayCycle.Midnight, false);
             var panel = All(preview).OfType<PanelContainer>().First();
             await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
             float open = panel.Size.Y;
@@ -197,6 +246,16 @@ public partial class SavedContentsSmoke : Node
             GD.PrintErr(error);
             GetTree().Quit(1);
         }
+    }
+
+    /// <summary>The block and entity shaders in use (those built on the shared lighting code).</summary>
+    private static HashSet<Shader> SceneShaders(Node root)
+    {
+        var shaders = new HashSet<Shader>();
+        foreach (var mesh in All(root).OfType<MeshInstance3D>().Select(m => m.Mesh).OfType<ArrayMesh>())
+            for (int i = 0; i < mesh.GetSurfaceCount(); i++)
+                if (mesh.SurfaceGetMaterial(i) is ShaderMaterial { Shader: { } shader } && shader.Code.Contains("sb_sun_split")) shaders.Add(shader);
+        return shaders;
     }
 
     private static void Check(bool ok, string message)
