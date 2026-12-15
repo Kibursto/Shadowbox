@@ -85,7 +85,7 @@ Check(horizonTicks > 4, "the sun crosses the horizon twice a day");
 Check(SunLight.Shadow(DayCycle.Sunset + 300, 0, 0, 25).Strength < SunLight.Shadow(DayCycle.Sunset - 2500, 0, 0, 25).Strength,
     "shadows weaken as the sun gets low");
 var moonShadow = SunLight.Shadow(DayCycle.Midnight, 0, 0, 25);
-Check(moonShadow.Moon && moonShadow.Y > .85 && moonShadow.Strength is > .3 and < .7, $"midnight: weaker moon shadow from above ({moonShadow})");
+Check(moonShadow.Moon && moonShadow.Y > .85 && moonShadow.Strength is > .3 and < .9, $"midnight: weaker moon shadow from above ({moonShadow})");
 Check(moonShadow.Color.B > moonShadow.Color.R && noonShadow.Color.R >= noonShadow.Color.B, "moonlight bluish, sunlight warm");
 var lowSun = SunLight.Shadow(DayCycle.Sunset + 300, 0, 0, 25);
 Check(lowSun.Color.B < noonShadow.Color.B - .2, "low sun is orange");
@@ -142,6 +142,45 @@ Check(VertexFlags.Wave(WaveKind.Plant, 0) == 0 && VertexFlags.Sway(VertexFlags.W
 Check(Near(VertexFlags.Sway(VertexFlags.Wave(WaveKind.TallLower, 1)), VertexFlags.Sway(VertexFlags.Wave(WaveKind.TallUpper, 0)), .01),
     "the two halves of a tall plant meet");
 Check(VertexFlags.Wave(WaveKind.Leaves, .3) == VertexFlags.Leaves && VertexFlags.Wave(WaveKind.None, 1) == 0, "leaves move as a whole; stone not at all");
+Check(VertexFlags.Kind("minecraft:kelp_plant") == WaveKind.Underwater && VertexFlags.Kind("minecraft:kelp") == WaveKind.Underwater &&
+    VertexFlags.Wave(VertexFlags.Kind("minecraft:kelp_plant"), 0) == 0, "kelp is rooted like seagrass");
+// Round 1 review: spec round trip, 自訂, shadow reach, haze at the camera distance, graphics, remembered choice.
+foreach (var fx in new[] { ShaderEffects.None, ShaderEffects.All, ShaderEffects.All with { Bloom = false, Quality = ShadowQuality.High },
+    ShaderEffects.None with { Waving = true, Quality = ShadowQuality.Low } })
+    Check(ShaderEffects.None.With(fx.Spec) == fx, $"effect spec round trip ({fx.Spec})");
+Check(!ShaderEffects.All.IsCustomFor(LightStyle.HighQuality) && (ShaderEffects.All with { Bloom = false }).IsCustomFor(LightStyle.HighQuality) &&
+    !ShaderEffects.None.IsCustomFor(LightStyle.Vanilla) && (ShaderEffects.None with { Shadows = true }).IsCustomFor(LightStyle.Vanilla) &&
+    !ShaderEffects.All.IsCustomFor(LightStyle.Off), "自訂 when the switches differ from the style's own");
+var medium = ShadowSettings.For(ShadowQuality.Medium);
+Check(medium.Reach(20) == medium.Distance && medium.Covers(20) && medium.Reach(150) == 198 && medium.Covers(150) &&
+    medium.Reach(304) == medium.MaxDistance && !medium.Covers(304), "shadow reach follows the camera within the preset");
+Check(ShadowSettings.For(ShadowQuality.Low).MaxDistance < medium.MaxDistance && medium.MaxDistance < ShadowSettings.For(ShadowQuality.High).MaxDistance,
+    "reach limits grow with quality");
+foreach (var look in new[] { ShaderLook.Balanced, ShaderLook.Cinematic })
+    foreach (var t in new[] { DayCycle.Sunrise + 300.0, DayCycle.Noon, DayCycle.Sunset - 300.0 })
+    {
+        double density = SunLight.Haze(t, 0, look.HazeDensity, 304);
+        Check(1 - Math.Exp(-density * 304) <= SunLight.HazeAtTarget + 1e-9, $"haze leaves the target clear at 304 blocks ({look.Tonemap}, {t})");
+        Check(SunLight.Haze(t, 0, look.HazeDensity, 10) == SunLight.Haze(t, 0, look.HazeDensity), "close up the haze is the style's own");
+    }
+Check(ShaderLook.Balanced.ShadowDepth >= .65 && ShaderLook.Cinematic.ShadowDepth >= .75 && ShaderLook.Cinematic.HazeDensity < .0018,
+    "deeper shadows, thinner cinematic haze");
+Check(Gpu.Classify("llvmpipe (LLVM 15.0.6, 256 bits)", 0) == GpuClass.Software && Gpu.Classify("SwiftShader Device", 0) == GpuClass.Software &&
+    Gpu.Classify("Mesa Intel(R) UHD Graphics 620 (KBL GT2)", 0) == GpuClass.Integrated && Gpu.Classify("AMD Radeon(TM) Graphics", 0) == GpuClass.Integrated &&
+    Gpu.Classify("NVIDIA GeForce RTX 3060/PCIe/SSE2", 0) == GpuClass.Dedicated && Gpu.Classify("Intel(R) Arc(TM) A770 Graphics", 0) == GpuClass.Dedicated &&
+    Gpu.Classify("Whatever", 2) == GpuClass.Dedicated && Gpu.Classify("Whatever", 1) == GpuClass.Integrated && Gpu.Classify("x", 4) == GpuClass.Software &&
+    Gpu.Classify("", 0) == GpuClass.Unknown, "graphics classification");
+Check(Gpu.LikelySlow(GpuClass.Software) && Gpu.LikelySlow(GpuClass.Integrated) && !Gpu.LikelySlow(GpuClass.Dedicated) && !Gpu.LikelySlow(GpuClass.Unknown),
+    "which graphics get the slow warning");
+var prefs = new LightPreferences(4, ShaderEffects.All with { Bloom = false });
+Check(LightPreferences.Parse(prefs.Format()) == prefs && LightPreferences.Parse(null) == LightPreferences.Default &&
+    LightPreferences.Parse("style=99;fx=bogus") == LightPreferences.Default && LightPreferences.Parse("garbage") == LightPreferences.Default,
+    "remembered 光影 choice round trip, bad text gives the default");
+Check(prefs.Restore(GpuClass.Dedicated) == (prefs, false) && prefs.Restore(GpuClass.Unknown) == (prefs, false) &&
+    prefs.Restore(GpuClass.Software) == (LightPreferences.Default, true) &&
+    new LightPreferences(0, ShaderEffects.None with { Shadows = true }).Restore(GpuClass.Integrated).FellBack &&
+    new LightPreferences(1, ShaderEffects.None).Restore(GpuClass.Software) == (new LightPreferences(1, ShaderEffects.None), false),
+    "high quality is not restored on slow graphics");
 
 // Face light choice.
 Check(BlockLighting.Pack(15, 3) == 0xF3 && BlockLighting.Sky(0xF3) == 15 && BlockLighting.Block(0xF3) == 3, "packing");

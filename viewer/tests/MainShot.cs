@@ -11,6 +11,7 @@ public partial class MainShot : Node
 {
     public override async void _Ready()
     {
+        VoxelPreview.LightPreferencesPath = null;   // the 「光影」 choice of a real run is neither read nor changed
         try
         {
             var args = OS.GetCmdlineUserArgs();

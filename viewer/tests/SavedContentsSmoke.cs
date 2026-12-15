@@ -7,6 +7,7 @@ public partial class SavedContentsSmoke : Node
 {
     public override async void _Ready()
     {
+        VoxelPreview.LightPreferencesPath = null;   // the 「光影」 choice of a real run is neither read nor changed
         try
         {
             var args = OS.GetCmdlineUserArgs();
@@ -71,17 +72,46 @@ public partial class SavedContentsSmoke : Node
             var boxes = All(preview).OfType<CheckBox>().ToDictionary(b => b.Text);
             foreach (var name in new[] { "陰影", "植物擺動", "水面", "泛光", "光束", "薄霧" })
                 Check(boxes.TryGetValue(name, out var box) && box.ButtonPressed, $"No 「{name}」 switch, or it is off under 高品質");
+            var styleMenu = All(preview).OfType<OptionButton>().Single(o => o.ItemCount == LightStyle.All.Count);
+            Check(!styleMenu.Text.Contains("自訂"), "高品質 with its own switches is marked 自訂");
+            // Dusk, night and dawn with 「陰影」 on: the shadow map keeps its size (no reallocation, no memory climb).
+            int atlas = DayNight.AtlasChanges;
+            foreach (var t in new[] { DayCycle.Sunset - 200.0, DayCycle.Sunset + 400, DayCycle.Midnight, 23200, 23900, DayCycle.Noon })
+                preview.SetTime(t, false);
+            Check(DayNight.AtlasChanges == atlas, $"The shadow map was resized over a day ({DayNight.AtlasChanges - atlas} times)");
+            // At the default camera distance of a medium area (about 300 blocks) the haze leaves the selection clear,
+            // and the effects say that shadows need the camera closer.
+            var distanceField = typeof(VoxelPreview).GetField("_distance", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+            distanceField.SetValue(preview, 304f);
+            preview.DayNight.ViewDistance = 304;
+            Check(preview.Weather.ExtraFog * 304 <= -Math.Log(1 - SunLight.HazeAtTarget) + 1e-4,
+                $"Haze hides the selection at 304 blocks (fog density {preview.Weather.ExtraFog})");
+            Check(!preview.DayNight.ShadowsReachView, "Shadows claim to reach 304 blocks at 中");
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            var labels = All(preview).OfType<Label>().ToList();
+            Check(labels.Any(l => l.Visible && l.Text.Contains("靠近一點")), "No 「靠近一點」 note with the camera far away");
+            distanceField.SetValue(preview, 40f);
+            preview.DayNight.ViewDistance = 40;
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            Check(preview.DayNight.ShadowsReachView && !labels.Any(l => l.Visible && l.Text.Contains("靠近一點")), "「靠近一點」 stays with the camera close");
             var lit = SceneShaders(preview);
             Check(lit.Count == blockShaders.Count && lit.All(sh => sh.Code.Contains("void light()")), "Shadows do not switch to the lit shader variants");
             boxes["陰影"].ButtonPressed = false;
             Check(!preview.DayNight.CastsShadows && !preview.DayNight.Effects.Shadows && environment.GlowEnabled, "The shadow switch did not work alone");
             boxes["泛光"].ButtonPressed = false;
             Check(!environment.GlowEnabled, "The glow switch did not work");
+            Check(styleMenu.Text.Contains("自訂"), $"Changed switches are not marked 自訂 ({styleMenu.Text})");
             preview.SetLightStyle(3);
             Check(boxes["陰影"].Disabled && !preview.DayNight.CastsShadows && !environment.GlowEnabled, "Effects stay on under 不套用光照");
+            Check(boxes["水面"].ButtonPressed && boxes["水面"].Disabled, "不套用光照 clears the switches instead of greying them");
+            var qualityLabel = All(preview).OfType<Label>().Single(l => l.Text == "陰影品質");
+            Check(qualityLabel.Modulate.A < 1, "「陰影品質」 is not greyed under 不套用光照");
             preview.SetLightStyle(0);
-            Check(!boxes["陰影"].Disabled && !boxes["陰影"].ButtonPressed && !preview.DayNight.CastsShadows && !environment.GlowEnabled,
-                "Back to 原版 leaves effects on");
+            Check(!boxes["陰影"].Disabled && boxes["水面"].ButtonPressed && !preview.DayNight.CastsShadows && !environment.GlowEnabled,
+                "Back from 不套用光照 does not keep the switches");
+            preview.SetLightStyle(1);
+            Check(!boxes["水面"].ButtonPressed && !styleMenu.Text.Contains("自訂"), "Another lit style does not reset the switches");
+            preview.SetLightStyle(0);
             preview.SetEffects(ShaderEffects.None with { Shadows = true });
             Check(preview.DayNight.CastsShadows && boxes["陰影"].ButtonPressed, "Shadows cannot be added to 原版");
             preview.DayNight.Hidden = true;
@@ -96,6 +126,17 @@ public partial class SavedContentsSmoke : Node
             var after = SceneShaders(preview);
             Check(after.SetEquals(blockShaders) && after.Count <= 6 && after.All(sh => sh.Code.Contains("unshaded")),
                 $"原版 does not go back to the plain shaders of before ({blockShaders.Count} before, {after.Count} after)");
+            // The 「光影」 choice is remembered; on slow graphics a high-quality one is not restored.
+            VoxelPreview.LightPreferencesPath = "user://smoke-light.cfg";
+            preview.SetLightStyle(4);
+            preview.SetEffects(preview.DayNight.Effects with { Bloom = false });
+            var saved = VoxelPreview.LoadLightPreferences();
+            Check(saved.Style == 4 && !saved.Effects.Bloom && saved.Effects.Shadows, $"The 光影 choice was not saved ({saved.Format()})");
+            Check(saved.Restore(GpuClass.Software).FellBack && saved.Restore(GpuClass.Software).Applied.Style == 0 &&
+                saved.Restore(GpuClass.Dedicated).Applied == saved, "Restoring the 光影 choice ignores the graphics");
+            DirAccess.RemoveAbsolute(ProjectSettings.GlobalizePath("user://smoke-light.cfg"));
+            VoxelPreview.LightPreferencesPath = null;
+            preview.SetLightStyle(0);
             if (resources is not null)
             {
                 var colors = preview.PreviewMesh.SurfaceGetArrays(0)[(int)Mesh.ArrayType.Color].AsColorArray();

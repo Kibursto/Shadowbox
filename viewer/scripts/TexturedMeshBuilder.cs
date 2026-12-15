@@ -56,6 +56,9 @@ public static class TexturedMeshBuilder
                 sb_sun_split(level.x / 60.0, level.y / 60.0, base, extra);
                 sb_base = base;
                 sb_extra = extra;
+                // Water casts no shadow (the sea floor stays sunlit): the sun's shadow pass is the only orthographic
+                // projection here (the preview cameras are perspective), so water faces collapse to nothing in it.
+                if (opacity < 0.99 && PROJECTION_MATRIX[3][3] > 0.5) VERTEX = vec3(0.0);
             }
             void fragment() {
                 float frame = mod(floor(TIME / frame_time), frames);
@@ -63,7 +66,7 @@ public static class TexturedMeshBuilder
                 vec4 t = texture(tex, uv);
                 if (t.a < 0.1) discard;
                 vec3 c = t.rgb * COLOR.rgb;
-                float glow = sb_emissive * sb_glow * smoothstep(0.55, 0.95, max(t.r, max(t.g, t.b)));
+                float glow = sb_emissive * sb_glow * 1.5 * smoothstep(0.7, 0.95, dot(t.rgb, vec3(0.2126, 0.7152, 0.0722)));
                 EMISSION = c * sb_base * (1.0 + glow);
                 ALBEDO = c;
                 // The face as seen (no normals in the vertex buffer): from screen-space derivatives, toward the camera.
@@ -88,7 +91,8 @@ public static class TexturedMeshBuilder
                 vec4 t = texture(tex, uv);
                 if (t.a < 0.1) discard;
                 ALBEDO = t.rgb * COLOR.rgb * sb_base;
-                ALBEDO *= 1.0 + sb_emissive * sb_glow * smoothstep(0.55, 0.95, max(t.r, max(t.g, t.b)));
+                // Only the hottest texels (by luminance) go past white and feed the glow; the rest keeps its colour.
+                ALBEDO *= 1.0 + sb_emissive * sb_glow * 1.5 * smoothstep(0.7, 0.95, dot(t.rgb, vec3(0.2126, 0.7152, 0.0722)));
             """)+(blend?"    ALPHA = t.a * opacity;\n":"")+"""
             }
             """+(lit?"""

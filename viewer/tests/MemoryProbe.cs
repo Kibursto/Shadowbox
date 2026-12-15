@@ -34,6 +34,7 @@ public partial class MemoryProbe : Node
 
     public override async void _Ready()
     {
+        VoxelPreview.LightPreferencesPath = null;   // the 「光影」 choice of a real run is neither read nor changed
         try
         {
             var args = OS.GetCmdlineUserArgs();
@@ -49,7 +50,7 @@ public partial class MemoryProbe : Node
             var preview = new VoxelPreview();
             AddChild(preview);
             string? machine = args.Skip(4).FirstOrDefault(a => a is not ("sim" or "shot" or "away") && !a.StartsWith("look=") &&
-                !a.StartsWith("time=") && !a.StartsWith("style=") && !a.StartsWith("fx="));
+                !a.StartsWith("time=") && !a.StartsWith("style=") && !a.StartsWith("fx=") && !a.StartsWith("speed="));
             preview.OpenSavedContents(contents, args[1] == "-" ? null : args[1], null, machine is null ? null : [machine]);
             contents = null!;
             preview.Position = Vector2I.Zero;
@@ -57,19 +58,24 @@ public partial class MemoryProbe : Node
             foreach (var a in args.Where(a => a.StartsWith("time="))) preview.SetTime(double.Parse(a[5..]), false);
             foreach (var a in args.Where(a => a.StartsWith("style="))) preview.SetLightStyle(int.Parse(a[6..]));
             foreach (var a in args.Where(a => a.StartsWith("fx="))) preview.SetEffects(preview.DayNight.Effects.With(a[3..]));
+            // "speed=60": let time flow at that speed while idling (a day cycle), reported every 10 s with the time of day.
+            double speed = args.Where(a => a.StartsWith("speed=")).Select(a => double.Parse(a[6..], System.Globalization.CultureInfo.InvariantCulture)).FirstOrDefault();
+            if (speed > 0) preview.SetTime(preview.DayNight.Time, true, speed);
             GD.Print($"STYLE {preview.DayNight.Style.Name} effects={preview.DayNight.ActiveEffects} shadows={preview.DayNight.CastsShadows}");
             GD.Print(Report("scene built") + $" seconds={watch.Elapsed.TotalSeconds:0.0} faces={preview.FaceCount}");
             for (int i = 0; i < 30; i++) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
             GD.Print(Report("30 frames"));
             if (machine is not null) preview.SwitchMachine(0, true);
-            double seconds = double.Parse(args[3], System.Globalization.CultureInfo.InvariantCulture), step = Math.Max(5, seconds / 6);
+            double seconds = double.Parse(args[3], System.Globalization.CultureInfo.InvariantCulture), step = speed > 0 ? 10 : Math.Max(5, seconds / 6);
+            double start = preview.DayNight.DayTime;
             // Wall-clock time: under software rendering frames are slow and scene timers fall behind.
             watch.Restart();
             int frames = 0;
             for (double t = step; t <= seconds + .01; t += step)
             {
                 while (watch.Elapsed.TotalSeconds < t) { await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); frames++; }
-                GD.Print($"frames={frames} " + Report($"idle {t:0}s") + $" rebuilds={preview.VisualRebuilds} ms={preview.VisualRebuildMilliseconds:0} state={preview.LifeState}");
+                GD.Print($"frames={frames} " + Report($"idle {t:0}s") + $" rebuilds={preview.VisualRebuilds} ms={preview.VisualRebuildMilliseconds:0} state={preview.LifeState}" +
+                    (speed > 0 ? $" day={(preview.DayNight.DayTime - start) / DayCycle.DayLength:0.00} clock={DayCycle.Clock(preview.DayNight.Time)} shadows={preview.DayNight.CastsShadows}" : ""));
             }
             GC.Collect(2, GCCollectionMode.Aggressive, true, true);
             for (int i = 0; i < 3; i++) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);

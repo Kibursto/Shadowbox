@@ -215,6 +215,9 @@ internal static class SavedContentsPreview
                 g += vec2(-0.5, 0.86) * cos(dot(p, vec2(-0.5, 0.86)) * 3.1 + t * 2.3) * 0.03;
                 g += vec2(0.2, -0.98) * cos(dot(p, vec2(0.2, -0.98)) * 5.3 + t * 3.1) * 0.018;
                 g += vec2(-0.93, -0.37) * cos(dot(p, vec2(-0.93, -0.37)) * 8.7 + t * 4.2) * 0.01;
+                // Fine ripples break the sun's reflection into small sparkles.
+                g += vec2(0.62, -0.78) * cos(dot(p, vec2(0.62, -0.78)) * 17.3 + t * 5.9) * 0.008;
+                g += vec2(-0.28, 0.96) * cos(dot(p, vec2(-0.28, 0.96)) * 29.1 + t * 7.7) * 0.006;
                 return g;
             }
             void fragment() {
@@ -234,14 +237,16 @@ internal static class SavedContentsPreview
                     vec3 sky = mix(sb_sky_horizon, sb_sky_zenith, smoothstep(0.0, 0.6, max(r.y, 0.0)));
                     // Only open water reflects the sky; in caves and under roofs the stored sky light is low.
                     float outside = smoothstep(0.3, 0.95, open_sky);
-                    color *= vec3(0.78, 0.88, 1.0);
-                    color = mix(color, sky * max(light, vec3(0.25)), clamp(fresnel * 0.85 * outside, 0.0, 1.0));
-                    float glint = pow(max(dot(r, sb_sun_dir), 0.0), 280.0) * sb_glint * outside;
-                    color += sb_sun_color * glint * 3.0;
-                    alpha = clamp(mix(alpha, 1.0, fresnel * 0.7) + glint, 0.0, 1.0);
+                    color *= vec3(0.9, 0.95, 1.0);
+                    color = mix(color, sky * max(light, vec3(0.25)), clamp(fresnel * 0.8 * outside, 0.0, 1.0));
+                    float glint = pow(max(dot(r, sb_sun_dir), 0.0), 1400.0) * sb_glint * outside;
+                    color += sb_sun_color * glint * 2.0;
+                    // Seen from above the water keeps its own transparency; only grazing views turn more opaque.
+                    alpha = clamp(mix(alpha, 1.0, smoothstep(0.1, 0.6, fresnel) * 0.6) + glint * 0.5, 0.0, 1.0);
                 } else if (tint.a >= 0.999) {
                     // Lava glows with 「泛光」 on.
-                    color *= 1.0 + sb_glow * 0.8 * smoothstep(0.45, 0.9, max(texel.r, max(texel.g, texel.b)));
+                    // Only the hottest texels (by luminance) go past white and feed the glow, so lava stays orange.
+                    color *= 1.0 + sb_glow * 1.5 * smoothstep(0.7, 0.95, dot(texel.rgb, vec3(0.2126, 0.7152, 0.0722)));
                 }
                 ALBEDO = color;
                 ALPHA = alpha;

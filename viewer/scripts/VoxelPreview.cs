@@ -839,23 +839,81 @@ public partial class VoxelPreview : Window
     public void SetLightStyle(int index)
     {
         DayNight.StyleIndex = index;
-        if (_lightStyle is not null) _lightStyle.Selected = _lightStyle.GetItemIndex(DayNight.StyleIndex);
         UpdateTimeControls();
         UpdateEffectControls();
+        SaveLightPreferences();
     }
 
-    /// <summary>Sets the 「光影效果」 switches (kept until the next style is chosen), as the checkboxes do.</summary>
+    /// <summary>Sets the 「光影效果」 switches (kept until another lit style is chosen), as the checkboxes do.</summary>
     public void SetEffects(ShaderEffects effects)
     {
         DayNight.Effects = effects;
         UpdateEffectControls();
+        SaveLightPreferences();
     }
+
+    /// <summary>
+    /// Where the last 「光影」 choice is kept between runs (<see cref="LightPreferences"/>); null turns remembering off
+    /// (tests and measurements).
+    /// </summary>
+    public static string? LightPreferencesPath { get; set; } = "user://light.cfg";
+
+    /// <summary>The graphics this runs on; tests may set it. Detected once from Godot's adapter name and type.</summary>
+    public static GpuClass Gpu
+    {
+        get => _gpu ??= Shadowbox.Core.Gpu.Classify(RenderingServer.GetVideoAdapterName(), (int)RenderingServer.GetVideoAdapterType());
+        set => _gpu = value;
+    }
+    private static GpuClass? _gpu;
+
+    /// <summary>The remembered choice, or the default when there is none.</summary>
+    public static LightPreferences LoadLightPreferences()
+    {
+        if (LightPreferencesPath is not { } path) return LightPreferences.Default;
+        var config = new ConfigFile();
+        return config.Load(path) == Error.Ok ? LightPreferences.Parse(config.GetValue("light", "choice", "").AsString()) : LightPreferences.Default;
+    }
+
+    private void SaveLightPreferences()
+    {
+        if (LightPreferencesPath is not { } path || _restoringPreferences) return;
+        var config = new ConfigFile();
+        config.SetValue("light", "choice", new LightPreferences(DayNight.StyleIndex, DayNight.Effects).Format());
+        config.Save(path);
+    }
+    private bool _restoringPreferences;
+
+    /// <summary>Applies the remembered 「光影」 choice; on likely slow graphics a high-quality one falls back to 原版.</summary>
+    private void RestoreLightPreferences()
+    {
+        if (LightPreferencesPath is null) return;
+        var (applied, fellBack) = LoadLightPreferences().Restore(Gpu);
+        _restoringPreferences = true;
+        DayNight.StyleIndex = applied.Style;
+        DayNight.Effects = applied.Effects;
+        _restoringPreferences = false;
+        if (fellBack)
+        {
+            _fallbackNote = "上次用的是高品質光影，但這台電腦沒有獨立顯示卡，這次先用原版；需要時可以在「光影」選回來。";
+            SaveLightPreferences();   // said once: next time 原版 is what is remembered
+        }
+    }
+    private string _fallbackNote = "";
 
     private readonly List<(CheckBox Box, Func<ShaderEffects, bool> Get, Func<ShaderEffects, bool, ShaderEffects> Set)> _effectBoxes = [];
     private OptionButton? _shadowQuality;
+    private Label? _shadowQualityLabel;
     private Label? _effectsNote;
+    private Label? _effectsWarning;
+    private bool _shadowsReachView = true;
 
-    /// <summary>Shows the switches as they are, greyed out under 「不套用光照」.</summary>
+    /// <summary>Text of the cost note under the 「光影效果」 switches: the numbers measured (docs/shaders.md).</summary>
+    public const string CostNote = "光影效果會多用約 80～150 MB 記憶體；沒有獨立顯示卡時 FPS 約剩一半到三分之二。";
+
+    /// <summary>
+    /// Shows the switches as they are (greyed, not cleared, under 「不套用光照」), the style menu with 「（自訂）」 when
+    /// the switches differ from the style's own, and the notes: cost, slow graphics, shadows out of reach.
+    /// </summary>
     private void UpdateEffectControls()
     {
         if (_shadowQuality is null) return;
@@ -868,9 +926,43 @@ public partial class VoxelPreview : Window
         }
         _shadowQuality.Selected = (int)effects.Quality;
         _shadowQuality.Disabled = !lit || !effects.Shadows;
+        if (_shadowQualityLabel is not null) _shadowQualityLabel.Modulate = _shadowQuality.Disabled ? new Color(1, 1, 1, .45f) : Colors.White;
+        if (_lightStyle is not null)
+        {
+            bool slow = Shadowbox.Core.Gpu.LikelySlow(Gpu);
+            for (int i = 0; i < _lightStyle.ItemCount; i++)
+            {
+                int id = _lightStyle.GetItemId(i);
+                var style = LightStyle.All[id];
+                string text = style.Name + (slow && style.Effects is not null ? "（這台電腦可能很慢）" : "");
+                if (id == DayNight.StyleIndex && effects.IsCustomFor(style)) text += "（自訂）";
+                _lightStyle.SetItemText(i, text);
+            }
+            _lightStyle.Selected = _lightStyle.GetItemIndex(DayNight.StyleIndex);
+        }
+        var active = DayNight.ActiveEffects;
+        _shadowsReachView = DayNight.ShadowsReachView;
+        bool far = active.Shadows && !_shadowsReachView;
+        bool slowHere = Shadowbox.Core.Gpu.LikelySlow(Gpu) && active.Any;
         if (_effectsNote is not null)
-            _effectsNote.Text = !lit ? "「不套用光照」時不能用光影效果。"
-                : DayNight.ActiveEffects.Any ? "光影效果需要獨立顯示卡才順暢；在內建或軟體繪圖下會變慢（記憶體影響很小）。" : "";
+        {
+            var lines = new List<string>();
+            if (_fallbackNote != "") lines.Add(_fallbackNote);
+            if (!lit) lines.Add("「不套用光照」時不能用光影效果；開關會保留，換回其他風格時恢復。");
+            if (far)
+            {
+                var settings = ShadowSettings.For(effects.Quality);
+                lines.Add($"靠近一點才看得到陰影（鏡頭離畫面中心約 {DayNight.ViewDistance:0} 格，陰影只畫到 {settings.Reach(DayNight.ViewDistance):0} 格）。");
+            }
+            if (active.Any)
+                lines.Add(slowHere ? "這台電腦沒有獨立顯示卡（" + (Gpu == GpuClass.Software ? "軟體繪圖" : "內建顯示晶片") + "），光影效果會很慢。" + CostNote : CostNote);
+            _effectsNote.Text = string.Join("\n", lines);
+        }
+        if (_effectsWarning is not null)
+        {
+            _effectsWarning.Text = slowHere ? "這台電腦跑光影會很慢" : far ? "靠近一點才看得到陰影" : "";
+            _effectsWarning.Visible = _effectsWarning.Text != "";
+        }
     }
     private readonly Dictionary<string, Image> _particlePixels = new();
     private MinecraftAssets? _machineAssets;
@@ -1116,12 +1208,14 @@ public partial class VoxelPreview : Window
         flowGroup.AddChild(_speed);
         var styleGroup=new HBoxContainer();timeRow.AddChild(styleGroup);
         styleGroup.AddChild(new Label { Text="光影" });
-        _lightStyle=new OptionButton { TooltipText="原版：和遊戲預設亮度一樣。柔和：陰影較淺、帶一點暖色和薄霧。暖色夜晚：火把更暖、夜色更藍。\n高品質：加上太陽／月亮陰影、植物擺動、水面反光、泛光等「光影效果」，需要獨立顯示卡。高品質・電影感：陰影更深、對比和泛光更強。\n不套用光照：全部照亮，不分日夜。\n明暗用存檔裡記下的天空光和方塊光。" };
+        _lightStyle=new OptionButton { TooltipText="原版：和遊戲預設亮度一樣。柔和：陰影較淺、帶一點暖色和薄霧。暖色夜晚：火把更暖、夜色更藍。\n高品質：加上太陽／月亮陰影、植物擺動、水面反光、泛光等「光影效果」（類似光影包，Shader pack），建議有獨立顯示卡。高品質・電影感：陰影更深、對比和泛光更強。\n不套用光照：全部照亮，不分日夜。\n代價："+CostNote+"\n換風格時，「光影效果」的開關會回到那個風格的預設；自己改過開關時，風格名稱後面會顯示（自訂）。\n明暗用存檔裡記下的天空光和方塊光。" };
         foreach(int id in LightStyle.MenuOrder)_lightStyle.AddItem(LightStyle.All[id].Name,id);
         _lightStyle.Selected=_lightStyle.GetItemIndex(DayNight.StyleIndex);
         styleGroup.AddChild(_lightStyle);
         var effectsToggle=new Button { Text="光影效果 ▼",TooltipText="展開或收起各項光影效果的開關（陰影、植物擺動、水面、泛光、光束、薄霧）" };
         styleGroup.AddChild(effectsToggle);
+        // Stays visible with the row folded away: slow graphics, or shadows that do not reach what is on screen.
+        _effectsWarning=new Label { Modulate=new Color("ffd08a"),Visible=false };styleGroup.AddChild(_effectsWarning);
         // 「光影效果」: one switch per effect, folded away by default. Each is a uniform or Environment change.
         var effectsRow=new HFlowContainer { Visible=false };toolbar.AddChild(effectsRow);
         effectsToggle.Pressed+=()=>{effectsRow.Visible=!effectsRow.Visible;effectsToggle.Text=effectsRow.Visible?"光影效果 ▲":"光影效果 ▼";};
@@ -1129,20 +1223,20 @@ public partial class VoxelPreview : Window
         {
             var box=new CheckBox { Text=name,TooltipText=tip,FocusMode=Control.FocusModeEnum.None };
             effectsRow.AddChild(box);_effectBoxes.Add((box,get,set));
-            box.Toggled+=on=>{DayNight.Effects=set(DayNight.Effects,on);UpdateEffectControls();};
+            box.Toggled+=on=>SetEffects(set(DayNight.Effects,on));
         }
-        Effect("陰影","太陽（晚上是月亮）照出的陰影。屋內、洞穴這些存檔裡照不到天空的地方本來就暗，不受影響。日出日落和下雨時陰影變淡。",e=>e.Shadows,(e,on)=>e with { Shadows=on });
+        Effect("陰影","陰影（Shadows）：太陽照出的陰影；晚上是月亮，月亮的影子比較淡。屋內、洞穴這些存檔裡照不到天空的地方本來就暗，不受影響。日出日落和下雨時陰影變淡，雷雨時沒有。\n開陰影時，太陽的路線會往南偏約 25°，讓中午也看得到影子（遊戲裡中午的太陽在正上方）。\n陰影只畫到鏡頭附近（看陰影品質），鏡頭太遠時要靠近一點。",e=>e.Shadows,(e,on)=>e with { Shadows=on });
         var qualityGroup=new HBoxContainer();effectsRow.AddChild(qualityGroup);
-        qualityGroup.AddChild(new Label { Text="陰影品質" });
-        _shadowQuality=new OptionButton { TooltipText="低：512 像素、40 格內。中：2048 像素、96 格內。高：4096 像素、160 格內。越高越清楚，也越慢。",FocusMode=Control.FocusModeEnum.None };
+        _shadowQualityLabel=new Label { Text="陰影品質" };qualityGroup.AddChild(_shadowQualityLabel);
+        _shadowQuality=new OptionButton { TooltipText="陰影品質（Shadow quality）。低：512 像素，鏡頭附近 40～64 格。中：2048 像素，96～256 格。高：4096 像素，160～384 格。鏡頭拉遠時陰影範圍跟著變大（但比較粗）。越高越清楚，也越慢、越佔記憶體。",FocusMode=Control.FocusModeEnum.None };
         foreach(var name in new[]{"低","中","高"})_shadowQuality.AddItem(name);
         qualityGroup.AddChild(_shadowQuality);
-        _shadowQuality.ItemSelected+=index=>{DayNight.Effects=DayNight.Effects with { Quality=(ShadowQuality)(int)index };UpdateEffectControls();};
-        Effect("植物擺動","樹葉、草、花、作物和藤蔓隨風擺動；下雨、雷雨時擺得更大。",e=>e.Waving,(e,on)=>e with { Waving=on });
-        Effect("水面","水面有波紋、斜看時映出天空、看得到太陽的反光，水色稍深。",e=>e.Water,(e,on)=>e with { Water=on });
-        Effect("泛光","太陽、岩漿、螢石、火把等發光的東西周圍有柔和的光暈。",e=>e.Bloom,(e,on)=>e with { Bloom=on });
-        Effect("光束","太陽低的時候，天空中從太陽散開的光芒（只畫在天空上）。",e=>e.SunShafts,(e,on)=>e with { SunShafts=on });
-        Effect("薄霧","遠處淡淡的霧，清晨和黃昏比較濃，朝太陽的方向偏暖。",e=>e.Haze,(e,on)=>e with { Haze=on });
+        _shadowQuality.ItemSelected+=index=>SetEffects(DayNight.Effects with { Quality=(ShadowQuality)(int)index });
+        Effect("植物擺動","植物擺動（Waving plants）：樹葉、草、花、作物、藤蔓和海草隨風擺動；下雨、雷雨時擺得更大。",e=>e.Waving,(e,on)=>e with { Waving=on });
+        Effect("水面","水面（Water）：水面有波紋，斜看時映出天空，看得到太陽的細碎反光；從上往下看仍然透明。",e=>e.Water,(e,on)=>e with { Water=on });
+        Effect("泛光","泛光（Bloom）：太陽、岩漿、螢石、火把等發光的東西周圍有柔和的光暈。",e=>e.Bloom,(e,on)=>e with { Bloom=on });
+        Effect("光束","光束（God rays，只在天空）：太陽低的時候，天空中從太陽散開的光芒；只畫在天空上，不會從樹葉縫隙照到地面。",e=>e.SunShafts,(e,on)=>e with { SunShafts=on });
+        Effect("薄霧","薄霧（Haze／Fog）：遠處淡淡的霧，清晨和黃昏比較濃，朝太陽的方向偏暖。鏡頭正在看的地方保持清楚，只有更遠的地方變淡。",e=>e.Haze,(e,on)=>e with { Haze=on });
         _effectsNote=new Label { Modulate=new Color("c8d4e0") };effectsRow.AddChild(_effectsNote);
         // Where the day starts: said for a moment beside the time row, since opening at night can look like a fault.
         _timeHint=new Label { Modulate=new Color("ffe9a8"),AutowrapMode=TextServer.AutowrapMode.WordSmart };toolbar.AddChild(_timeHint);
@@ -1156,6 +1250,7 @@ public partial class VoxelPreview : Window
         _speed.ItemSelected+=index=>DayNight.Speed=Speeds[index].Speed;
         _lightStyle.ItemSelected+=index=>SetLightStyle(_lightStyle.GetItemId((int)index));
         FocusEntered+=DayNight.Refresh;
+        RestoreLightPreferences();
         UpdateTimeControls();
         UpdateEffectControls();
         _weatherKind.ItemSelected+=index=>Weather.Set((WeatherKind)index,(float)_weatherStrength.Value/100);
@@ -1179,6 +1274,8 @@ public partial class VoxelPreview : Window
         if(_camera is null) return;
         // Nothing to see while minimised: no shadow map either.
         DayNight.Hidden=Mode==ModeEnum.Minimized||!Visible;
+        DayNight.ViewDistance=_distance;
+        if(DayNight.ShadowsReachView!=_shadowsReachView)UpdateEffectControls();
         Weather.Focus=_target;
         if(_weatherState is not null)
         {

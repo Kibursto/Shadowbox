@@ -100,14 +100,16 @@ internal static class LightingShader
             return pow((max(c, vec3(0.0)) + 0.055) / 1.055, vec3(2.4));
         }
         // DIFFUSE_LIGHT for the shadow-casting sun: amount 0 (shadowed) to 1 (fully sunlit). Godot's Compatibility
-        // renderer draws a shadowed light in a pass of its own that is added after sRGB conversion, so add the sRGB
-        // difference between the sunlit and the shadowed colour; Godot multiplies the result by ALBEDO again.
+        // renderer draws a shadowed light in a pass of its own. Measured on this renderer (Godot 4.7.2, Mesa): the base
+        // pass lands in the frame as it is, the light pass output (DIFFUSE_LIGHT × ALBEDO) is converted to sRGB before
+        // it is added, and the ALBEDO the light pass sees is the base pass's colour squared. So ask for the light whose
+        // sRGB value is exactly the extra colour (surface colour × extra); see docs/shaders.md.
         vec3 sb_sun_light(vec3 surface, vec3 base, vec3 extra, float amount) {
             if (amount <= 0.001 || extra.r + extra.g + extra.b <= 0.0) return vec3(0.0);
-            vec3 a = max(surface, vec3(0.002));
-            vec3 shaded = a * base;
-            vec3 lit = shaded + a * extra * amount;
-            return sb_to_linear(max(sb_to_srgb(lit) - sb_to_srgb(shaded), vec3(0.0))) / a;
+            vec3 seen = max(surface, vec3(0.00001));
+            vec3 colour = sqrt(seen);
+            // Sunlit faces a little brighter than the plain lightmap (× 1.1), for a clearer light and shadow contrast.
+            return sb_to_linear(clamp(colour * extra * amount * 1.1, 0.0, 1.0)) / seen;
         }
         // Wind: leaves (1) jitter a little, hanging plants (2) swing, plants (3–15) sway more the higher the vertex.
         // Depends only on the world position and time, so vertices shared by neighbouring blocks move together.
@@ -116,7 +118,7 @@ internal static class LightingShader
             float gust = 0.65 + 0.35 * sin(t * 0.37 + p.x * 0.045 + p.z * 0.031);
             float phase = p.x * 0.73 + p.z * 0.51 + p.y * 0.29;
             if (wave < 1.5)
-                return vec3(sin(t * 2.3 + phase * 1.7), 0.6 * sin(t * 1.9 + phase * 2.3), cos(t * 2.1 + phase * 1.3)) * (0.03 * sb_wave * gust);
+                return vec3(sin(t * 2.3 + phase * 1.7), 0.6 * sin(t * 1.9 + phase * 2.3), cos(t * 2.1 + phase * 1.3)) * (0.06 * sb_wave * gust);
             vec3 sway = vec3(sin(t * 1.8 + phase) + 0.35 * sin(t * 3.1 + phase * 2.0), 0.0, 0.6 * cos(t * 1.4 + phase * 1.3)) * gust;
             if (wave < 2.5) return sway * (0.05 * sb_wave);
             return sway * (0.11 * sb_wave * (wave - 3.0) / 12.0);

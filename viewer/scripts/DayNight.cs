@@ -23,7 +23,7 @@ public partial class DayNight : Node3D
     private ShaderEffects _effects = ShaderEffects.None;
     private bool _hidden;
     private double _time = DayCycle.Noon;
-    private (long Tick, float Rain, float Thunder, float Flash, int Style, Color Sky, ShaderEffects Fx, bool Hidden)? _applied;
+    private (long Tick, float Rain, float Thunder, float Flash, int Style, Color Sky, ShaderEffects Fx, (bool Hidden, int View) View)? _applied;
     private Transform3D _sunRest;
     private bool _sceneLightShades;
     private Vector3 _lightDirection;
@@ -56,21 +56,45 @@ public partial class DayNight : Node3D
 
     public LightStyle Style => LightStyle.All[_styleIndex];
 
-    /// <summary>Index into <see cref="LightStyle.All"/>: 0 原版, 1 柔和, 2 暖色夜晚, 3 不套用光照.</summary>
     /// <summary>
     /// Index into <see cref="LightStyle.All"/>: 0 原版, 1 柔和, 2 暖色夜晚, 3 不套用光照, 4 高品質, 5 高品質・電影感.
-    /// Choosing a style also sets <see cref="Effects"/> to that style's own (none for the first four).
+    /// Choosing a lit style after another lit one also sets <see cref="Effects"/> to that style's own (none for 原版,
+    /// 柔和 and 暖色夜晚). Going to or from 「不套用光照」 keeps the switches as they were (they only stop applying).
     /// </summary>
     public int StyleIndex
     {
         get => _styleIndex;
         set
         {
+            bool wasLit = Style.Enabled;
             _styleIndex = Math.Clamp(value, 0, LightStyle.All.Count - 1);
-            _effects = Style.Effects ?? ShaderEffects.None;
+            if (wasLit && Style.Enabled) _effects = Style.Effects ?? ShaderEffects.None;
             Update();
         }
     }
+
+    /// <summary>
+    /// Camera distance to the point it looks at, in blocks: the haze is kept thin in front of that point, and the
+    /// shadow reach stretches to cover it within the quality's limits. Applied in steps of about 5 %.
+    /// </summary>
+    public double ViewDistance
+    {
+        get => _viewDistance;
+        set
+        {
+            int step = (int)Math.Round(Math.Log(Math.Max(value, 1)) * 20);
+            _viewDistance = value;
+            if (step != _viewStep) { _viewStep = step; Update(); }
+        }
+    }
+    private double _viewDistance = 64;
+    private int _viewStep;
+
+    /// <summary>Whether the shadows (when on) reach the point the camera looks at.</summary>
+    public bool ShadowsReachView => ShadowSettings.For(_effects.Quality).Covers(_viewDistance);
+
+    /// <summary>Times the shared shadow map was resized (tests: it must not change at dusk and dawn).</summary>
+    public static int AtlasChanges { get; private set; }
 
     /// <summary>The 「光影效果」 switches in use; any lit style can take them. Changing them only sets uniforms.</summary>
     public ShaderEffects Effects
@@ -93,7 +117,7 @@ public partial class DayNight : Node3D
     }
 
     /// <summary>Whether the scene light currently casts shadows (for tests and the memory probe).</summary>
-    public bool CastsShadows => _sun is { ShadowEnabled: true };
+    public bool CastsShadows => _sun is { ShadowEnabled: true, Visible: true };
 
     /// <param name="sun">Pixels of environment/sun.png and moon_phases.png from the client JAR; null draws plain discs.</param>
     internal void Configure(Godot.Environment environment, Weather weather, DirectionalLight3D? sunLight, Texture2D? sun, Texture2D? moon)
@@ -270,7 +294,7 @@ public partial class DayNight : Node3D
         var style = Style;
         // Whole ticks are enough: at 1× the light changes far too slowly to see a step.
         var fx = ActiveEffects;
-        var key = ((long)_time, (float)Math.Round(rain, 2), (float)Math.Round(thunder, 2), (float)Math.Round(flash, 2), _styleIndex, _weather.Sky, fx, _hidden);
+        var key = ((long)_time, (float)Math.Round(rain, 2), (float)Math.Round(thunder, 2), (float)Math.Round(flash, 2), _styleIndex, _weather.Sky, fx, (_hidden, _viewStep));
         if (_applied == key) return;
         _applied = key;
 
@@ -279,7 +303,8 @@ public partial class DayNight : Node3D
         _weather.LightmapHandlesRain = style.Enabled;
         var look = style.Look;
         double tilt = look?.SunTilt ?? (fx.Shadows ? 25 : 0);
-        _weather.ExtraFog = (float)(style.Fog + (fx.Haze ? SunLight.Haze(_time, rain, look?.HazeDensity ?? .0025) : 0));
+        // The haze is capped by the camera distance, so what the camera looks at stays clear.
+        _weather.ExtraFog = (float)(style.Fog + (fx.Haze ? SunLight.Haze(_time, rain, look?.HazeDensity ?? ShaderLook.PlainHazeDensity, _viewDistance) : 0));
 
         var sky = _weather.Sky;   // the weather's daytime horizon colour
         Color horizon, zenith;
@@ -345,20 +370,24 @@ public partial class DayNight : Node3D
     private void ApplyEffects(ShaderEffects fx, ShaderLook? look, double tilt, double rain, double thunder, Color zenith, Color horizon, float day)
     {
         if (_environment is null || _weather is null) return;
-        var light = SunLight.Shadow(_time, rain, thunder, tilt, look?.ShadowDepth ?? .5);
+        var light = SunLight.Shadow(_time, rain, thunder, tilt, look?.ShadowDepth ?? ShaderLook.PlainShadowDepth);
         var visible = SunLight.Shadow(_time, rain, thunder, tilt);   // how much the sun shows, for the glint on water
         var direction = new Vector3((float)light.X, (float)light.Y, (float)light.Z).Normalized();
         var color = new Vector3((float)light.Color.R, (float)light.Color.G, (float)light.Color.B);
         var settings = ShadowSettings.For(fx.Quality);
-        bool shadows = fx.Shadows && light.Strength > .01 && !_hidden && _sun is not null;
+        // While 「陰影」 is on, the shadow map and the lit shader variant stay as they are all day: at dusk and dawn
+        // (strength about 0) and while minimised only the light's shadow is switched off. Resizing the map or swapping
+        // shaders there made memory climb (the software renderer keeps what it once allocated).
+        bool shadowsOn = fx.Shadows && _sun is not null;
+        bool shadows = shadowsOn && light.Strength > .01 && !_hidden;
         if (_sun is not null)
         {
-            if (shadows)
+            if (shadowsOn)
             {
                 SetAtlas(settings.AtlasSize);
-                _sun.ShadowEnabled = true;
+                _sun.ShadowEnabled = shadows;
                 _sun.DirectionalShadowMode = settings.Splits > 1 ? DirectionalLight3D.ShadowMode.Parallel2Splits : DirectionalLight3D.ShadowMode.Orthogonal;
-                _sun.DirectionalShadowMaxDistance = (float)settings.Distance;
+                _sun.DirectionalShadowMaxDistance = (float)settings.Reach(_viewDistance);
                 _sun.DirectionalShadowBlendSplits = settings.Splits > 1;
                 _sun.DirectionalShadowFadeStart = .85f;
                 _sun.ShadowBias = .03f;
@@ -384,11 +413,12 @@ public partial class DayNight : Node3D
                 SetAtlas(0);
             }
         }
-        // Hidden when nothing needs it (with the JAR it only serves the shadows and the haze's sun scatter).
+        // Hidden when nothing needs it (with the JAR it only serves the shadows and the haze's sun scatter); with no
+        // shadow to draw the lit shaders then skip their light pass.
         if (_sun is not null) _sun.Visible = shadows || fx.Haze || _sceneLightShades;
-        // The block and entity materials take their lit shader variant only while there is a shadow to draw, and
-        // the variant with wind and glow only while one of those is on.
-        LightingShader.SetVariant(shadows, fx.Waving || fx.Bloom);
+        // The block and entity materials take their lit shader variant while 「陰影」 is on, and the variant with wind
+        // and glow while one of those is on; otherwise the plain shaders of before.
+        LightingShader.SetVariant(shadowsOn, fx.Waving || fx.Bloom);
         float glint = fx.Water ? (float)(visible.Strength * (visible.Moon ? .25 : 1)) : 0;
         LightingShader.ApplyEffects(shadows ? (float)light.Strength : 0, color, direction,
             fx.Waving ? (float)SunLight.Wind(rain, thunder) : 0, fx.Bloom ? 1 : 0, fx.Water ? 1 : 0, glint, zenith, horizon);
@@ -430,6 +460,7 @@ public partial class DayNight : Node3D
         int wanted = size > 0 ? size : 256;
         if (_atlasSize == wanted || (size == 0 && _atlasSize == 0)) return;
         _atlasSize = wanted;
+        AtlasChanges++;
         RenderingServer.DirectionalShadowAtlasSetSize(wanted, true);
     }
 }

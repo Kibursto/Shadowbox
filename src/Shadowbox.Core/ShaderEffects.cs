@@ -20,6 +20,26 @@ public sealed record ShaderEffects(bool Shadows, ShadowQuality Quality, bool Wav
 
     public bool Any => Shadows || Waving || Water || Bloom || SunShafts || Haze;
 
+    /// <summary>The spec that <see cref="With"/> turns back into these switches, e.g. "none,shadows,water,high".</summary>
+    public string Spec
+    {
+        get
+        {
+            var parts = new List<string> { "none" };
+            if (Shadows) parts.Add("shadows");
+            if (Waving) parts.Add("waving");
+            if (Water) parts.Add("water");
+            if (Bloom) parts.Add("bloom");
+            if (SunShafts) parts.Add("shafts");
+            if (Haze) parts.Add("haze");
+            parts.Add(Quality.ToString().ToLowerInvariant());
+            return string.Join(",", parts);
+        }
+    }
+
+    /// <summary>Whether these switches differ from what choosing <paramref name="style"/> sets (shown as 「（自訂）」).</summary>
+    public bool IsCustomFor(LightStyle style) => style.Enabled && this != (style.Effects ?? None);
+
     /// <summary>
     /// Applies a test/command-line spec such as "none,shadows,high" or "-bloom": comma-separated "all", "none", an
     /// effect name (shadows, waving, water, bloom, shafts, haze) to turn on, "-name" to turn off, or low/medium/high.
@@ -59,9 +79,12 @@ public sealed record ShaderLook(ShaderTonemap Tonemap, double Exposure, double W
     double Brightness, double GlowIntensity, double GlowBloom, double SunTilt, double HazeDensity, double ShadowDepth)
 {
     /// <summary>Balanced: the vanilla colours a little richer, with shadows; no tonemap curve.</summary>
-    public static readonly ShaderLook Balanced = new(ShaderTonemap.Linear, 1.0, 1, 1.06, 1.15, 1.0, .5, 0, 25, .0012, .5);
+    public static readonly ShaderLook Balanced = new(ShaderTonemap.Linear, 1.0, 1, 1.06, 1.15, 1.0, .5, 0, 25, .0009, .65);
     /// <summary>Cinematic: deeper shadows, a filmic (ACES) curve, more glow and a thicker haze.</summary>
-    public static readonly ShaderLook Cinematic = new(ShaderTonemap.Aces, 1.05, 6, 1.12, 1.12, 1.0, .75, .03, 32, .0018, .62);
+    public static readonly ShaderLook Cinematic = new(ShaderTonemap.Aces, 1.05, 6, 1.12, 1.12, 1.0, .75, .03, 32, .0011, .75);
+
+    /// <summary>Shadow depth and haze density when a style without its own look (原版 and others) turns them on.</summary>
+    public const double PlainShadowDepth = .65, PlainHazeDensity = .001;
 }
 
 public enum ShaderTonemap { Linear, Filmic, Aces }
@@ -70,14 +93,25 @@ public enum ShaderTonemap { Linear, Filmic, Aces }
 /// <param name="AtlasSize">Side of the square depth texture, in pixels (16-bit depth).</param>
 /// <param name="Distance">How far from the camera shadows are drawn, in blocks; beyond it the plain lightmap remains.</param>
 /// <param name="Splits">1 = one orthogonal map; 2 = two cascades (sharper near the camera).</param>
-public sealed record ShadowSettings(int AtlasSize, double Distance, int Splits)
+/// <param name="MaxDistance">How far the reach may stretch when the camera is far away (same map, coarser shadows).</param>
+public sealed record ShadowSettings(int AtlasSize, double Distance, int Splits, double MaxDistance)
 {
     public static ShadowSettings For(ShadowQuality quality) => quality switch
     {
-        ShadowQuality.Low => new(512, 40, 1),
-        ShadowQuality.High => new(4096, 160, 2),
-        _ => new(2048, 96, 2)
+        ShadowQuality.Low => new(512, 40, 1, 64),
+        ShadowQuality.High => new(4096, 160, 2, 384),
+        _ => new(2048, 96, 2, 256)
     };
+
+    /// <summary>
+    /// Shadow reach for a camera <paramref name="viewDistance"/> blocks from what it looks at: enough to cover the
+    /// target and a margin around it, between <see cref="Distance"/> and <see cref="MaxDistance"/>. The map keeps its
+    /// size, so memory does not change; far away the shadows only get coarser.
+    /// </summary>
+    public double Reach(double viewDistance) => Math.Clamp(viewDistance + 48, Distance, MaxDistance);
+
+    /// <summary>Whether shadows reach the point the camera looks at (else the UI says to come closer).</summary>
+    public bool Covers(double viewDistance) => viewDistance + 16 <= Reach(viewDistance);
 
     /// <summary>Bytes of the depth texture (16 bits a pixel): what the shadow map adds to video (here: process) memory.</summary>
     public long Bytes => (long)AtlasSize * AtlasSize * 2;
@@ -90,7 +124,7 @@ public sealed record ShadowSettings(int AtlasSize, double Distance, int Splits)
 public static class SunLight
 {
     /// <summary>Share of the sky light that is direct sunlight at full strength (the rest is the sky's own glow).</summary>
-    public const double DayShare = 1.0, MoonShare = .55;
+    public const double DayShare = 1.0, MoonShare = .7;
 
     /// <summary>
     /// Direction toward the sun (x east, y up, z south), its daily circle tilted <paramref name="tiltDegrees"/> toward
@@ -156,12 +190,22 @@ public static class SunLight
     /// Haze density added to the fog, per block: thickest around sunrise and sunset, thinner at noon and at night,
     /// none in rain (the rain's own fog takes over).
     /// </summary>
-    public static double Haze(double dayTime, double rain, double density)
+    /// <remarks>
+    /// With <paramref name="viewDistance"/> (camera to the point it looks at, in blocks) the density is capped so the
+    /// haze in front of that point stays at most <see cref="HazeAtTarget"/> (exponential fog): what you look at stays
+    /// clear however far the camera is, and only the land beyond it fades.
+    /// </remarks>
+    public static double Haze(double dayTime, double rain, double density, double viewDistance = 0)
     {
         var (_, y, _) = DayCycle.SunDirection(dayTime);
         double twilight = 1 - Smooth(.08, .45, Math.Abs(y));
-        return density * (.45 + .55 * twilight) * (1 - Math.Clamp(rain, 0, 1));
+        double haze = density * (.45 + .55 * twilight) * (1 - Math.Clamp(rain, 0, 1));
+        if (viewDistance > 0) haze = Math.Min(haze, -Math.Log(1 - HazeAtTarget) / viewDistance);
+        return haze;
     }
+
+    /// <summary>Most haze (0–1, exponential fog) between the camera and the point it looks at.</summary>
+    public const double HazeAtTarget = .08;
 
     /// <summary>
     /// Strength of the sun shafts in the sky, 0–1: strongest when the sun is low, gone below the horizon and in rain.
@@ -244,13 +288,13 @@ public static class VertexFlags
         if (name.EndsWith("_leaves", StringComparison.Ordinal)) return WaveKind.Leaves;
         switch (name)
         {
-            case "vine" or "cave_vines" or "cave_vines_plant" or "weeping_vines" or "weeping_vines_plant" or "hanging_roots" or
-                "kelp" or "kelp_plant":
+            case "vine" or "cave_vines" or "cave_vines_plant" or "weeping_vines" or "weeping_vines_plant" or "hanging_roots":
                 // Stacks of blocks: the whole block moves with its position, so stacked pieces stay joined.
                 return WaveKind.Hanging;
             case "tall_grass" or "large_fern" or "sunflower" or "lilac" or "rose_bush" or "peony" or "pitcher_plant" or "tall_seagrass":
                 return properties?.GetValueOrDefault("half") == "upper" ? WaveKind.TallUpper : WaveKind.TallLower;
-            case "seagrass":
+            case "seagrass" or "kelp" or "kelp_plant":
+                // Rooted at the bottom of each block, so a kelp column stays fixed at the sea floor.
                 return WaveKind.Underwater;
             case "short_grass" or "grass" or "fern" or "dead_bush" or "dandelion" or "poppy" or "blue_orchid" or "allium" or
                 "azure_bluet" or "red_tulip" or "orange_tulip" or "white_tulip" or "pink_tulip" or "oxeye_daisy" or "cornflower" or
@@ -262,5 +306,76 @@ public static class VertexFlags
         }
         if (name.EndsWith("_sapling", StringComparison.Ordinal)) return WaveKind.Plant;
         return WaveKind.None;
+    }
+}
+
+/// <summary>What kind of graphics the viewer runs on, for the cost warnings of the 「光影效果」.</summary>
+public enum GpuClass { Unknown, Dedicated, Integrated, Software }
+
+public static class Gpu
+{
+    /// <summary>
+    /// Classifies a graphics adapter from its name and Godot's adapter type (RenderingDevice.DeviceType: 0 other,
+    /// 1 integrated, 2 discrete, 3 virtual, 4 CPU). The OpenGL renderer often reports 0, so the name decides then.
+    /// </summary>
+    public static GpuClass Classify(string? adapterName, int deviceType)
+    {
+        var name = (adapterName ?? "").ToLowerInvariant();
+        if (deviceType == 4 || name.Contains("llvmpipe") || name.Contains("softpipe") || name.Contains("lavapipe") ||
+            name.Contains("swiftshader") || name.Contains("software") || name.Contains("basic render"))
+            return GpuClass.Software;
+        if (deviceType == 1) return GpuClass.Integrated;
+        if (deviceType == 2) return GpuClass.Dedicated;
+        if (name.Contains("intel") && !name.Contains("arc")) return GpuClass.Integrated;
+        if (name.Contains("radeon(tm) graphics") || name.Contains("radeon graphics") || name.Contains("vega ") && name.Contains("graphics"))
+            return GpuClass.Integrated;
+        if (name.Contains("geforce") || name.Contains("rtx") || name.Contains("quadro") || name.Contains("radeon rx") ||
+            name.Contains("radeon pro") || name.Contains("arc"))
+            return GpuClass.Dedicated;
+        return GpuClass.Unknown;
+    }
+
+    /// <summary>Whether the 「光影效果」 are likely slow here (software rendering or integrated graphics).</summary>
+    public static bool LikelySlow(GpuClass gpu) => gpu is GpuClass.Software or GpuClass.Integrated;
+}
+
+/// <summary>
+/// The 「光影」 choice remembered between runs: style index and effect switches, stored as one line such as
+/// "style=4;fx=none,shadows,water,medium".
+/// </summary>
+public sealed record LightPreferences(int Style, ShaderEffects Effects)
+{
+    public static readonly LightPreferences Default = new(0, ShaderEffects.None);
+
+    public string Format() => $"style={Style};fx={Effects.Spec}";
+
+    /// <summary>Reads <see cref="Format"/>'s text; anything unreadable gives <see cref="Default"/>.</summary>
+    public static LightPreferences Parse(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return Default;
+        try
+        {
+            int style = 0;
+            var effects = ShaderEffects.None;
+            foreach (var part in text.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                var kv = part.Split('=', 2);
+                if (kv.Length != 2) continue;
+                if (kv[0] == "style" && int.TryParse(kv[1], out var s) && s >= 0 && s < LightStyle.All.Count) style = s;
+                else if (kv[0] == "fx") effects = ShaderEffects.None.With(kv[1]);
+            }
+            return new(style, effects);
+        }
+        catch (ArgumentException) { return Default; }
+    }
+
+    /// <summary>
+    /// What to apply at start: the remembered choice, except that a high-quality style or any effect is not restored
+    /// on likely slow graphics (then 原版 without effects, and <c>FellBack</c> says to tell the user once).
+    /// </summary>
+    public (LightPreferences Applied, bool FellBack) Restore(GpuClass gpu)
+    {
+        bool heavy = LightStyle.All[Style].Effects is not null || Effects.Any;
+        return heavy && Gpu.LikelySlow(gpu) ? (Default, true) : (this, false);
     }
 }

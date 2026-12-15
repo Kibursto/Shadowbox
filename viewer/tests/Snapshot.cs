@@ -15,6 +15,7 @@ public partial class Snapshot : Node
 {
     public override async void _Ready()
     {
+        VoxelPreview.LightPreferencesPath = null;   // the 「光影」 choice of a real run is neither read nor changed
         try
         {
             var args = OS.GetCmdlineUserArgs();
@@ -49,6 +50,33 @@ public partial class Snapshot : Node
                     var wh = shot[5..].Split('x').Select(int.Parse).ToArray();
                     preview.Size = new Vector2I(wh[0], wh[1]);
                     for (int i = 0; i < 3; i++) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                    continue;
+                }
+                // From the round 1 review helper: press a button by its text, shoot the current view (the default
+                // camera if nothing moved it), let time flow at a speed, print the memory.
+                if (shot.StartsWith("click:"))
+                {
+                    var text = shot[6..];
+                    var all = new List<Node>(); void Walk(Node n) { foreach (var c in n.GetChildren()) { all.Add(c); Walk(c); } } Walk(preview);
+                    var button = all.OfType<BaseButton>().FirstOrDefault(x => (x as Button)?.Text == text);
+                    if (button is null) GD.Print("NOBUTTON " + text);
+                    else if (button.ToggleMode) button.ButtonPressed = !button.ButtonPressed; else button.EmitSignal(BaseButton.SignalName.Pressed);
+                    for (int i = 0; i < 3; i++) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                    continue;
+                }
+                if (shot.StartsWith("snap:"))
+                {
+                    for (int i = 0; i < 6; i++) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                    var snapPath = Path.Combine(args[3], shot[5..] + ".png");
+                    preview.GetTexture().GetImage().SavePng(snapPath);
+                    GD.Print("SHOT " + snapPath + " rss=" + (System.Diagnostics.Process.GetCurrentProcess().WorkingSet64 >> 20));
+                    continue;
+                }
+                if (shot.StartsWith("speed:")) { preview.SetTime(preview.DayNight.Time, true, double.Parse(shot[6..])); continue; }
+                if (shot.StartsWith("mem:"))
+                {
+                    GD.Print("MEM " + shot[4..] + " rss=" + (System.Diagnostics.Process.GetCurrentProcess().WorkingSet64 >> 20) +
+                        " time=" + preview.DayNight.Time.ToString("0") + " shadows=" + preview.DayNight.CastsShadows);
                     continue;
                 }
                 if (shot.StartsWith("toolbar:")) { preview.ToolbarCollapsed = shot[8..] == "0"; await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); continue; }
