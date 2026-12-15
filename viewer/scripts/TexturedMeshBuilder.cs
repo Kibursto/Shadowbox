@@ -22,8 +22,18 @@ public static class TexturedMeshBuilder
     {
         int index=(animated?1:0)|(blend?2:0);
         if(BlockShaders[index] is {} shader && GodotObject.IsInstanceValid(shader))return shader;
-        return BlockShaders[index]=new Shader { Code="shader_type spatial; render_mode unshaded, cull_disabled;\nuniform sampler2D tex : source_color, "+(animated?"filter_nearest":"filter_nearest_mipmap")+", repeat_disable; uniform float frames=1.0; uniform float frame_time=1.0; uniform float opacity=1.0;\nvoid fragment(){ float frame=mod(floor(TIME/frame_time),frames); vec2 uv=vec2(UV.x,(clamp(UV.y,0.00001,0.99999)+frame)/frames); vec4 t=texture(tex,uv); if(t.a<0.1)discard; ALBEDO=t.rgb*COLOR.rgb;"+(blend?" ALPHA=t.a*opacity;":"")+" }" };
+        LightingShader.Ensure();
+        // The light levels ride in the integer part of UV (see LightUV) and are taken out again per vertex.
+        return BlockShaders[index]=new Shader { Code="shader_type spatial; render_mode unshaded, cull_disabled;\nuniform sampler2D tex : source_color, "+(animated?"filter_nearest":"filter_nearest_mipmap")+", repeat_disable; uniform float frames=1.0; uniform float frame_time=1.0; uniform float opacity=1.0;"+LightingShader.Code+"varying vec3 light;\nvoid vertex(){ vec2 level=floor(UV/4.0); UV-=level*4.0+1.0; light=sb_lightmap(level.x/60.0,level.y/60.0); }\nvoid fragment(){ float frame=mod(floor(TIME/frame_time),frames); vec2 uv=vec2(UV.x,(clamp(UV.y,0.00001,0.99999)+frame)/frames); vec4 t=texture(tex,uv); if(t.a<0.1)discard; ALBEDO=t.rgb*COLOR.rgb*light;"+(blend?" ALPHA=t.a*opacity;":"")+" }" };
     }
+    /// <summary>
+    /// Texture coordinates carrying the light: u + 1 + 4 × (sky × 4) and v + 1 + 4 × (block × 4). Model UVs stay within
+    /// 0–1 and smoothed levels are quarter steps, so the block shader recovers both exactly per vertex. This costs no
+    /// vertex memory (a separate channel would add 4–8 bytes per vertex, 20–40 MB on a large selection; and the
+    /// Compatibility renderer did not pass CUSTOM0 data through in testing).
+    /// </summary>
+    internal static Vector2 LightUV(Vector2 uv,float sky,float block)=>
+        new(uv.X+1+4*Mathf.Round(Mathf.Clamp(sky,0,15)*4),uv.Y+1+4*Mathf.Round(Mathf.Clamp(block,0,15)*4));
     private sealed record Quad(Vector3[] Points,Vector2[] UV,Vector3 Normal,Vector3I? Cull,string Texture,bool Tint,bool Shade,bool AO,bool Overlay=false);
     private sealed record Shape(List<Quad> Faces,bool Occludes,bool Fallback=false);
     private sealed class Batch
@@ -138,8 +148,9 @@ public static class TexturedMeshBuilder
 
     /// <param name="occludes">Occlusion for cells outside <paramref name="scene"/>; defaults to the terrain's.</param>
     /// <param name="materials">Shared material cache, so repeated rebuilds (machine replays) reuse compiled shaders.</param>
+    /// <param name="light">Stored light of any cell (sky × 16 + block); defaults to the terrain's, else the blocks' own.</param>
     internal static TexturedResult Build(VoxelScene scene, MinecraftAssets assets, SavedTerrain? terrain = null,
-        Func<int,int,int,bool>? occludes = null, Dictionary<string,Material>? materials = null)
+        Func<int,int,int,bool>? occludes = null, Dictionary<string,Material>? materials = null, Func<int,int,int,byte>? light = null)
     {
         if(scene.Blocks.Count==0)throw new InvalidOperationException("選區沒有可顯示的方塊。");
         var shapes=new Dictionary<List<ModelInstance>,Shape>();var missing=new Dictionary<string,Shape>();var fluids=new Dictionary<string,Shape>();
@@ -173,10 +184,15 @@ public static class TexturedMeshBuilder
             occupied[new(voxel.X,voxel.Y,voxel.Z)]=(voxel,shape);
         }
         bool Solid(Vector3I p)=>occupied.TryGetValue(p,out var other)?other.Shape.Occludes:occludes?.Invoke(p.X,p.Y,p.Z)??terrain?.Occludes(p.X,p.Y,p.Z)==true;
+        // Light comes from the save (never recomputed). Without a terrain, blocks carry their own cell's light and
+        // empty cells count as daylight.
+        light??=terrain is not null?terrain.Light:(x,y,z)=>occupied.TryGetValue(new(x,y,z),out var cell)?BlockLighting.Pack(cell.Block.SkyLight,cell.Block.BlockLight):BlockLighting.Daylight;
+        byte L(Vector3I p)=>light(p.X,p.Y,p.Z);
         var batches=new Dictionary<string,Batch>();var origin=new Vector3I(scene.Report.Selection.MinX,0,scene.Report.Selection.MinZ);int count=0;
         foreach(var (position,pair) in occupied)
         {
             var (voxel,shape)=pair;bool liquid=voxel.Id is "minecraft:water" or "minecraft:lava";
+            int emission=BlockLighting.Emission(voxel.Id,voxel.Properties);byte own=L(position);
             foreach(var quad in shape.Faces)
             {
                 if(quad.Cull is Vector3I direction)
@@ -194,10 +210,15 @@ public static class TexturedMeshBuilder
                 float shade=quad.Shade?0.6f+0.4f*Mathf.Max(quad.Normal.Y,0)-0.1f*Mathf.Max(-quad.Normal.Y,0)+0.2f*Mathf.Abs(quad.Normal.Z):1;
                 if(voxel.Id is "minecraft:lava" or "minecraft:nether_portal" or "minecraft:glow_lichen")shade=1;
                 bool insideFluid=liquid&&occupied.TryGetValue(position+Vector3I.Up,out var above)&&above.Block.Id==voxel.Id;
+                // Faces on the block's boundary take the light of the cell they look into (smoothed per corner below);
+                // the others take the block's own cell.
+                byte flat;
+                if(quad.Cull is Vector3I front)flat=BlockLighting.Flat(L(position+front),own);
+                else{var along=position+Round(quad.Normal);flat=BlockLighting.Inner(own,L(along),!Solid(along));}
                 for(int i=0;i<4;i++)
                 {
                     var point=quad.Points[i];if(insideFluid && point.Y>0)point.Y=1;
-                    var normal=quad.Normal;float ao=1;
+                    var normal=quad.Normal;float ao=1;float sky=BlockLighting.Sky(flat),blockLight=BlockLighting.Block(flat);
                     if(quad.AO && quad.Cull is Vector3I n && !liquid)
                     {
                         Vector3I u=n.Y!=0?Vector3I.Right: n.X!=0?Vector3I.Back:Vector3I.Right;
@@ -205,10 +226,14 @@ public static class TexturedMeshBuilder
                         int su=((point-Vector3.One*0.5f).Dot(u)>=0)?1:-1,sv=((point-Vector3.One*0.5f).Dot(v)>=0)?1:-1;
                         int a=Solid(position+n+u*su)?1:0,b=Solid(position+n+v*sv)?1:0,c=Solid(position+n+u*su+v*sv)?1:0;
                         ao=1-(a==1&&b==1?3:a+b+c)*0.16f;
+                        var smooth=BlockLighting.Corner(flat,L(position+n+u*su),L(position+n+v*sv),L(position+n+u*su+v*sv),a==0,b==0);
+                        sky=smooth.Sky;blockLight=smooth.Block;
                     }
+                    blockLight=BlockLighting.WithEmission(blockLight,emission);
+
                     // Small face offset prevents grass overlay z-fighting.
                     batch.Vertices.Add((Vector3)(position-origin)+point+(quad.Overlay?normal*0.0008f:Vector3.Zero));
-                    batch.UV.Add(quad.UV[i]);
+                    batch.UV.Add(LightUV(quad.UV[i],sky,blockLight));
                     var color=tint*(shade*ao);color.A=1;batch.Colors.Add(color);
                 }
                 batch.Indices.AddRange([start,start+1,start+2,start,start+2,start+3]);

@@ -6,7 +6,9 @@ namespace Shadowbox.Viewer;
 /// <summary>
 /// Renders 選區原況 from fixed cameras into PNGs, for before/after comparisons of rendering changes.
 /// Args: world, client JAR, selection "minX,minZ,maxX,maxZ[,minY,maxY]", output folder,
-/// then shots "name=x,y,z,yawDeg,pitchDeg,distance" (target in world coordinates).
+/// then shots "name=x,y,z,yawDeg,pitchDeg,distance" (target in world coordinates). "time:ticks" (6000 = noon),
+/// "style:index" (0 原版, 1 柔和, 2 暖色夜晚, 3 不套用光照) and "weather:index" (0 clear, 1 rain, 2 thunder, 3 snow)
+/// apply to the shots after them; time stands still unless "flow" is given.
 /// </summary>
 public partial class Snapshot : Node
 {
@@ -25,11 +27,21 @@ public partial class Snapshot : Node
             preview.OpenSavedContents(contents, args[1]);
             preview.Position = Vector2I.Zero;
             preview.Size = new Vector2I(1280, 800);
+            preview.SetTime(preview.DayNight.Time, args.Contains("flow"));
             Directory.CreateDirectory(args[3]);
             var view = typeof(VoxelPreview);
             const BindingFlags flags = BindingFlags.NonPublic | BindingFlags.Instance;
             foreach (var shot in args.Skip(4))
             {
+                if (shot.StartsWith("time:")) { preview.SetTime(double.Parse(shot[5..]), args.Contains("flow")); continue; }
+                if (shot.StartsWith("style:")) { preview.SetLightStyle(int.Parse(shot[6..])); continue; }
+                if (shot.StartsWith("weather:"))
+                {
+                    preview.Weather.EaseSeconds = 0;
+                    preview.SetWeather((WeatherKind)int.Parse(shot[8..]));
+                    continue;
+                }
+                if (!shot.Contains('=')) continue;
                 var parts = shot.Split('=', 2);
                 var v = parts[1].Split(',').Select(float.Parse).ToArray();
                 view.GetField("_target", flags)!.SetValue(preview, new Vector3(v[0] - b[0], v[1], v[2] - b[1]));

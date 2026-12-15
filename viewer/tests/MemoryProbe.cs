@@ -6,7 +6,8 @@ namespace Shadowbox.Viewer;
 /// Opens 選區原況 and prints where the memory is at each stage: process RSS, the .NET heap (live and committed),
 /// Godot's own allocations and the renderer's buffers and textures.
 /// Args: world, client JAR ("-" for the simplified look), selection "minX,minZ,maxX,maxZ[,minY,maxY]",
-/// idle seconds, then optional "sim" (play the server recording of the selection while idling, if there is one), "shot" (save stills) and a machine recording.
+/// idle seconds, then optional "sim" (play the server recording of the selection while idling, if there is one), "shot" (save stills),
+/// "time=ticks" (hold the time of day still there), "style=index" (「光影」 0–3) and a machine recording.
 /// </summary>
 public partial class MemoryProbe : Node
 {
@@ -46,11 +47,14 @@ public partial class MemoryProbe : Node
             VoxelPreview.AutoPlayLife = args.Contains("sim");   // "sim": load and play the server recording, if there is one
             var preview = new VoxelPreview();
             AddChild(preview);
-            string? machine = args.Skip(4).FirstOrDefault(a => a is not ("sim" or "shot" or "away") && !a.StartsWith("look="));
+            string? machine = args.Skip(4).FirstOrDefault(a => a is not ("sim" or "shot" or "away") && !a.StartsWith("look=") &&
+                !a.StartsWith("time=") && !a.StartsWith("style="));
             preview.OpenSavedContents(contents, args[1] == "-" ? null : args[1], null, machine is null ? null : [machine]);
             contents = null!;
             preview.Position = Vector2I.Zero;
             preview.Size = new Vector2I(1280, 800);
+            foreach (var a in args.Where(a => a.StartsWith("time="))) preview.SetTime(double.Parse(a[5..]), false);
+            foreach (var a in args.Where(a => a.StartsWith("style="))) preview.SetLightStyle(int.Parse(a[6..]));
             GD.Print(Report("scene built") + $" seconds={watch.Elapsed.TotalSeconds:0.0} faces={preview.FaceCount}");
             for (int i = 0; i < 30; i++) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
             GD.Print(Report("30 frames"));

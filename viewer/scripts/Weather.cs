@@ -39,6 +39,29 @@ public partial class Weather : Node3D
     public Vector3 Focus { get; set; }
     public int Lightning { get; private set; }
 
+    /// <summary>The game's rain level (0–1), snow included: it darkens the light and hides the sun.</summary>
+    public float RainLevel => _level;
+    /// <summary>The game's thunder level (0–1).</summary>
+    public float ThunderLevel => _storm * _level;
+    /// <summary>Lightning flash, 0–1.</summary>
+    public float Flash { get; private set; }
+    /// <summary>The weather's daytime sky colour, before night and lightning.</summary>
+    public Color Sky { get; private set; } = ClearSky;
+    /// <summary>Set by <see cref="DayNight"/>: the sky colour is drawn there, with the time of day.</summary>
+    internal bool SkyHandledElsewhere { get; set; }
+    /// <summary>Set by <see cref="DayNight"/> while lighting is on: rain darkens the light there, as in the game.</summary>
+    internal bool LightmapHandlesRain { get; set; }
+    /// <summary>Fog of the 「光影」 style, added to the weather's.</summary>
+    internal float ExtraFog { get; set; }
+    /// <summary>Brightness of open-air light (night makes rain and snow darker too).</summary>
+    internal float NightLight { get; set; } = 1;
+
+    /// <summary>Applies the settings above at once, even when the weather itself is settled.</summary>
+    internal void Refresh()
+    {
+        if (_environment is not null) Apply();
+    }
+
     public void Set(WeatherKind kind, float strength = 1)
     {
         Kind = kind;
@@ -165,15 +188,22 @@ public partial class Weather : Node3D
     {
         var sky = ClearSky.Lerp(RainSky, _level * (1 - _snow)).Lerp(SnowSky, _level * _snow).Lerp(StormSky, _storm * _level);
         float flash = _flash > 0 ? Mathf.Clamp(_flash * 6, 0, 1) : 0;
-        _environment!.BackgroundColor = sky.Lerp(new Color("e8ecff"), flash * .7f);
-        _environment.FogEnabled = _level > .001f;
-        _environment.FogLightColor = _environment.BackgroundColor;
-        _environment.FogDensity = .0035f * _level * (1 + _snow) * (1 + _storm * .5f);
+        Sky = sky;
+        Flash = flash;
+        if (!SkyHandledElsewhere)
+        {
+            _environment!.BackgroundColor = sky.Lerp(new Color("e8ecff"), flash * .7f);
+            _environment.FogLightColor = _environment.BackgroundColor;
+        }
+        _environment!.FogEnabled = _level > .001f || ExtraFog > 0;
+        _environment.FogDensity = .0035f * _level * (1 + _snow) * (1 + _storm * .5f) + ExtraFog;
+        // With lighting on, rain and thunder already take light away through the lightmap, as in the game.
+        float darker = LightmapHandlesRain ? 0 : .2f * _level * (1 - _snow * .6f) + .1f * _storm * _level;
         _environment.AdjustmentEnabled = _level > .001f || flash > 0;
-        _environment.AdjustmentBrightness = 1 - .2f * _level * (1 - _snow * .6f) - .1f * _storm * _level + flash * .35f;
+        _environment.AdjustmentBrightness = 1 - darker + flash * (LightmapHandlesRain ? .15f : .35f);
         _environment.AdjustmentSaturation = 1 - .3f * _level;
         _material.SetShaderParameter("level", _level);
-        _material.SetShaderParameter("light", 1 - .25f * _storm + flash * .4f);
+        _material.SetShaderParameter("light", (1 - .25f * _storm + flash * .4f) * Mathf.Max(NightLight, .15f));
     }
 
     /// <summary>One sheet per column within reach of the camera, facing it, from the column's top block upward.</summary>

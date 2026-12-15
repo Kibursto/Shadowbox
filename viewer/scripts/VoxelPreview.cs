@@ -126,6 +126,8 @@ public partial class VoxelPreview : Window
                 if (TryTexture(assets, $"minecraft:block/{kind}_still") is { } image) fluidSkins.Add("minecraft:" + kind, image);
             _weatherRain = TryTexture(assets, "minecraft:environment/rain")?.Pixels;
             _weatherSnow = TryTexture(assets, "minecraft:environment/snow")?.Pixels;
+            _sunTexture = TryTexture(assets, "minecraft:environment/sun")?.Texture;
+            _moonTexture = TryTexture(assets, "minecraft:environment/moon_phases")?.Texture;
             foreach (var sprite in SpriteParticles.SpriteNames)
                 if (TryTexture(assets, sprite) is { } particle) _particlePixels[sprite] = particle.Pixels;
             // What falls where in rain follows the biome, as in the game: nothing in dry biomes, snow in cold ones.
@@ -169,8 +171,9 @@ public partial class VoxelPreview : Window
         actors.Configure(x, z, id => looks.GetValueOrDefault(id, defaultLook),
             look => villagerSkins.GetValueOrDefault(look) ?? villagerSkins.GetValueOrDefault(defaultLook),
             (type, id, kind) => mobLooks.TryGetValue(id, out var look) ? look : MobModels.Look(type, null, kind),
-            texture => mobTextures.GetValueOrDefault(texture));
+            texture => mobTextures.GetValueOrDefault(texture), contents.Terrain.Light);
         _liveActors = actors;
+        _startTime = StartTime(scene.Report.WorldPath);
         OpenMesh(mesh, "選區原況 · 原世界唯讀", notes + " · 存檔液位估算", extra, contentsRoot: overlay);
         overlay.AddChild(actors);
         Weather.SetSurface(width, depth, top, fall);
@@ -251,6 +254,9 @@ public partial class VoxelPreview : Window
                 next.View(_target, _yaw, _pitch, _distance);
                 next.Weather.EaseSeconds = 0;
                 next.SetWeather(Weather.Kind, Weather.Strength);
+                next.SetTime(DayNight.Time, DayNight.Flowing, DayNight.Speed);
+                next.DayNight.DayTime = DayNight.DayTime;
+                next.SetLightStyle(DayNight.StyleIndex);
                 QueueFree();
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or System.Text.Json.JsonException or InvalidOperationException)
@@ -719,6 +725,48 @@ public partial class VoxelPreview : Window
     public void ToggleRecording() => _localButton?.EmitSignal(BaseButton.SignalName.Pressed);
 
     private Image? _weatherRain, _weatherSnow;
+    private Texture2D? _sunTexture, _moonTexture;
+    private double _startTime = DayCycle.Noon;
+    private OptionButton _timePreset = null!, _speed = null!, _lightStyle = null!;
+    private HSlider _timeSlider = null!;
+    private CheckButton _timeFlow = null!;
+    private Label _clock = null!;
+    /// <summary>Time of day and the 「光影」 style of this view.</summary>
+    public DayNight DayNight { get; } = new() { Name = "DayNight" };
+    private static readonly (string Name, long Ticks)[] TimePresets =
+        [("日出", DayCycle.Sunrise), ("中午", DayCycle.Noon), ("日落", DayCycle.Sunset), ("午夜", DayCycle.Midnight)];
+    private static readonly (string Name, double Speed)[] Speeds = [("1×（一天 20 分鐘）", 1), ("10×", 10), ("60×（一天 20 秒）", 60)];
+
+    /// <summary>The time the world was saved at (level.dat DayTime, days included), or noon when it cannot be read.</summary>
+    private static double StartTime(string world)
+    {
+        try
+        {
+            if (WorldMetadata.Read(System.IO.Path.Combine(world, "level.dat")).DayTime is long day) return Math.Max(0, day);
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException) { }
+        return DayCycle.Noon;
+    }
+
+    /// <summary>Sets the time of day (ticks, 6000 = noon), whether it flows and how fast, as the 「時間」 row does.</summary>
+    public void SetTime(double ticks, bool flowing, double speed = 1)
+    {
+        DayNight.Time = ticks;
+        DayNight.Flowing = flowing;
+        DayNight.Speed = speed;
+        if (_timeFlow is null) return;
+        _timeFlow.SetPressedNoSignal(flowing);
+        int index = Array.FindIndex(Speeds, s => s.Speed == speed);
+        if (index >= 0) _speed.Selected = index;
+        _timeSlider.SetValueNoSignal(DayNight.Time);
+    }
+
+    /// <summary>Picks a 「光影」 style by index: 0 原版, 1 柔和, 2 暖色夜晚, 3 不套用光照.</summary>
+    public void SetLightStyle(int index)
+    {
+        DayNight.StyleIndex = index;
+        if (_lightStyle is not null) _lightStyle.Selected = DayNight.StyleIndex;
+    }
     private readonly Dictionary<string, Image> _particlePixels = new();
     private MinecraftAssets? _machineAssets;
     private readonly List<(MachineReplay Replay, CheckButton Power, Label State)> _machines = [];
@@ -866,6 +914,9 @@ public partial class VoxelPreview : Window
         world.AddChild(Weather);
         Weather.Configure(environment.Environment, _weatherRain, _weatherSnow, particles);
         var sun=new DirectionalLight3D { RotationDegrees=new Vector3(-55,-30,0),LightEnergy=0.8f }; world.AddChild(sun);
+        world.AddChild(DayNight);
+        DayNight.DayTime=_startTime;
+        DayNight.Configure(environment.Environment, Weather, sun, _sunTexture, _moonTexture);
         _model=new MeshInstance3D { Mesh=mesh }; world.AddChild(_model);
         _camera=new Camera3D { Near=0.1f,Far=10000,Current=true }; world.AddChild(_camera);
         var box=mesh.GetAabb();
@@ -926,6 +977,31 @@ public partial class VoxelPreview : Window
         _weatherState=new Label();weatherRow.AddChild(_weatherState);
         weatherRow.AddChild(new Control { SizeFlagsHorizontal=Control.SizeFlags.ExpandFill });
         Memory=new MemoryMeter { Name="Memory" };weatherRow.AddChild(Memory);
+        var timeRow=new HBoxContainer();toolbar.AddChild(timeRow);
+        timeRow.AddChild(new Label { Text="時間" });
+        _timePreset=new OptionButton { TooltipText="跳到一天中的某個時刻。開啟選區時是存檔當時的時間（level.dat）。" };
+        foreach(var (name,_) in TimePresets)_timePreset.AddItem(name);
+        _timePreset.Selected=-1;
+        timeRow.AddChild(_timePreset);
+        _timeSlider=new HSlider { MinValue=0,MaxValue=DayCycle.DayLength-1,Step=10,Value=DayNight.Time,CustomMinimumSize=new Vector2(200,0),SizeFlagsVertical=Control.SizeFlags.ShrinkCenter,
+            TooltipText="拖曳調整時間：0 是日出（06:00），6000 中午，12000 日落，18000 午夜，和遊戲的 tick 一樣。" };
+        timeRow.AddChild(_timeSlider);
+        _clock=new Label { Text=DayCycle.Clock(DayNight.Time),CustomMinimumSize=new Vector2(56,0) };timeRow.AddChild(_clock);
+        _timeFlow=new CheckButton { Text="時間流動",ButtonPressed=DayNight.Flowing,TooltipText="讓日夜自己轉。1× 和遊戲一樣，一天 20 分鐘。" };
+        timeRow.AddChild(_timeFlow);
+        _speed=new OptionButton { TooltipText="時間流動的速度" };
+        foreach(var (name,_) in Speeds)_speed.AddItem(name);
+        timeRow.AddChild(_speed);
+        timeRow.AddChild(new Label { Text="光影" });
+        _lightStyle=new OptionButton { TooltipText="原版：和遊戲預設亮度一樣。柔和：陰影較淺、帶一點暖色和薄霧。暖色夜晚：火把更暖、夜色更藍。不套用光照：和加入光影前一樣，全部照亮。\n光照用存檔裡記下的天空光和方塊光，不重新計算。" };
+        foreach(var style in LightStyle.All)_lightStyle.AddItem(style.Name);
+        _lightStyle.Selected=DayNight.StyleIndex;
+        timeRow.AddChild(_lightStyle);
+        _timePreset.ItemSelected+=index=>{DayNight.Time=TimePresets[index].Ticks;_timeSlider.SetValueNoSignal(DayNight.Time);};
+        _timeSlider.ValueChanged+=value=>{DayNight.Time=value;_timePreset.Selected=-1;};
+        _timeFlow.Toggled+=on=>DayNight.Flowing=on;
+        _speed.ItemSelected+=index=>DayNight.Speed=Speeds[index].Speed;
+        _lightStyle.ItemSelected+=index=>DayNight.StyleIndex=(int)index;
         _weatherKind.ItemSelected+=index=>Weather.Set((WeatherKind)index,(float)_weatherStrength.Value/100);
         _weatherStrength.ValueChanged+=value=>Weather.Set(Weather.Kind,(float)value/100);
         CloseRequested+=QueueFree;
@@ -951,6 +1027,15 @@ public partial class VoxelPreview : Window
             float wanted=Weather.Kind==WeatherKind.Clear?0:Weather.Strength;
             string text=Mathf.IsEqualApprox(Weather.Level,wanted)?"":Weather.Level<wanted?$"轉變中 {Weather.Level/Mathf.Max(wanted,.01f):P0}":"放晴中";
             if(_weatherState.Text!=text)_weatherState.Text=text;
+        }
+        if(_clock is not null)
+        {
+            string clock=DayCycle.Clock(DayNight.Time);
+            if(_clock.Text!=clock)
+            {
+                _clock.Text=clock;
+                if(DayNight.Flowing)_timeSlider.SetValueNoSignal(DayNight.Time);
+            }
         }
         foreach(var (machine,_,state) in _machines)
         {

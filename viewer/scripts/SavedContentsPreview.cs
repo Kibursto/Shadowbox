@@ -41,11 +41,14 @@ internal static class SavedContentsPreview
         {
             if (contents.Terrain.Block((int)entity.X, (int)entity.Y, (int)entity.Z) is not { } state ||
                 !SavedWorldContents.DrawnByEntityRenderer(state.Id)) continue;
+            // Chests, beds and signs share a mesh per texture, so each one's stored light goes into its vertices.
+            byte light = contents.Terrain.Light((int)entity.X, (int)entity.Y, (int)entity.Z);
             BlockEntityModels.Add(state, At((int)entity.X, (int)entity.Y, (int)entity.Z), (texture, width, height) =>
             {
                 if (texture[0] != '#' && blockTextures?.ContainsKey(texture) != true) texture = "#a77b46";
                 if (!builders.TryGetValue(texture, out var builder))
                     builders[texture] = builder = new EntityMeshBuilder(width, height);
+                builder.Light = light;
                 return builder;
             });
             drawn[entity.Id] = drawn.GetValueOrDefault(entity.Id) + 1;
@@ -71,9 +74,17 @@ internal static class SavedContentsPreview
             var indices = new List<int>();
             var arrows = new List<Vector3>();
             var uv = new List<Vector2>();
+            var lights = new List<Color>();
+            var arrowLights = new List<Color>();
+            Color fluidLight = default;
             foreach (var fluid in group)
             {
                 var b = fluid.Block;
+                // The liquid's own stored light, or the cell above it where that is brighter (the surface faces up);
+                // lava gives off full light.
+                byte up = contents.Terrain.Light(b.X, b.Y + 1, b.Z);
+                fluidLight = LightingShader.Vertex(BlockLighting.Pack(Math.Max(b.SkyLight, BlockLighting.Sky(up)),
+                    fluid.Kind == "minecraft:lava" ? 15 : Math.Max(b.BlockLight, BlockLighting.Block(up))));
                 bool covered = index.TryGetValue((b.X, b.Y + 1, b.Z), out var above) && above.Kind == fluid.Kind;
                 float height = covered ? 1f : (float)fluid.Height;
                 var corner = At(b.X, b.Y + height, b.Z);
@@ -109,13 +120,14 @@ internal static class SavedContentsPreview
             }
             var color = group.Key == "minecraft:water" ? new Color(.21f, .49f, .75f, .76f) : new Color("db5b24");
             AddGeometry(liquids, vertices, indices, Mesh.PrimitiveType.Triangles, color, uv,
-                fluidSkins?.GetValueOrDefault(group.Key));
-            AddGeometry(liquids, arrows, [], Mesh.PrimitiveType.Lines, new Color("e7f6fa"));
+                fluidSkins?.GetValueOrDefault(group.Key), lights);
+            AddGeometry(liquids, arrows, [], Mesh.PrimitiveType.Lines, new Color("e7f6fa"), lights: arrowLights);
 
             void AddQuad(Vector3 a, Vector3 b, Vector3 c, Vector3 d)
             {
                 int start = vertices.Count;
                 vertices.AddRange([a, b, c, d]);
+                lights.AddRange([fluidLight, fluidLight, fluidLight, fluidLight]);
                 uv.AddRange([new(0, 0), new(1, 0), new(1, 1), new(0, 1)]);
                 indices.AddRange([start, start + 1, start + 2, start, start + 2, start + 3]);
             }
@@ -128,6 +140,7 @@ internal static class SavedContentsPreview
                 arrows.AddRange([midpoint - direction * .24f, tip,
                     tip, tip - direction.Rotated(normal, .6f) * .13f,
                     tip, tip - direction.Rotated(normal, -.6f) * .13f]);
+                for (int i = 0; i < 6; i++) arrowLights.Add(fluidLight);
             }
         }
         return result;
@@ -154,7 +167,8 @@ internal static class SavedContentsPreview
 
     public static bool IsChest(string id) => id is "minecraft:chest" or "minecraft:trapped_chest" or "minecraft:ender_chest";
 
-    private static void AddGeometry(Node3D parent, List<Vector3> vertices, List<int> indices, Mesh.PrimitiveType type, Color color, List<Vector2>? uv = null, TextureInfo? skin = null)
+    private static void AddGeometry(Node3D parent, List<Vector3> vertices, List<int> indices, Mesh.PrimitiveType type, Color color, List<Vector2>? uv = null, TextureInfo? skin = null,
+        List<Color>? lights = null)
     {
         if (vertices.Count == 0) return;
         var arrays = new Godot.Collections.Array();
@@ -162,10 +176,12 @@ internal static class SavedContentsPreview
         arrays[(int)Mesh.ArrayType.Vertex] = vertices.ToArray();
         if (indices.Count > 0) arrays[(int)Mesh.ArrayType.Index] = indices.ToArray();
         if (uv is not null) arrays[(int)Mesh.ArrayType.TexUV] = uv.ToArray();
+        if (lights is not null && (skin is not null || type == Mesh.PrimitiveType.Lines)) arrays[(int)Mesh.ArrayType.Color] = lights.ToArray();
         var mesh = new ArrayMesh();
         mesh.AddSurfaceFromArrays(type, arrays);
+        // Flow arrows take the light of their liquid through the shared entity shader (vertex colour).
         parent.AddChild(new MeshInstance3D { Mesh = mesh,
-            MaterialOverride = skin is null ? Material(color) : FluidMaterial(skin, color) });
+            MaterialOverride = skin is not null ? FluidMaterial(skin, color) : lights is not null ? EntityMeshBuilder.Skin(null, color) : Material(color) });
     }
 
     private static Shader? _fluidShader;
@@ -173,6 +189,8 @@ internal static class SavedContentsPreview
     private static ShaderMaterial FluidMaterial(TextureInfo image, Color color)
     {
         // Shared: the liquid surface is rebuilt whenever liquids move, and each rebuild must not compile a shader.
+        // Vertex colour: r = sky light, g = 1 − block light (see LightingShader.Vertex).
+        LightingShader.Ensure();
         if (_fluidShader is null || !GodotObject.IsInstanceValid(_fluidShader)) _fluidShader = new Shader { Code = """
             shader_type spatial;
             render_mode unshaded, cull_disabled;
@@ -180,10 +198,15 @@ internal static class SavedContentsPreview
             uniform float frames = 1.0;
             uniform float frame_time = 0.05;
             uniform vec4 tint : source_color;
+            """ + LightingShader.Code + """
+            varying vec3 light;
+            void vertex() {
+                light = sb_lightmap(COLOR.r, 1.0 - COLOR.g);
+            }
             void fragment() {
                 float frame = mod(floor(TIME / frame_time), frames);
                 vec4 texel = texture(tex, vec2(UV.x, (clamp(UV.y, 0.0001, 0.9999) + frame) / frames));
-                ALBEDO = texel.rgb * tint.rgb;
+                ALBEDO = texel.rgb * tint.rgb * light;
                 ALPHA = texel.a * tint.a;
             }
             """ };

@@ -7,12 +7,16 @@ public sealed record AreaReport(int SchemaVersion, string WorldPath, DateTimeOff
     int RequestedChunks, int ReadChunks, int MissingChunks, int FailedChunks,
     IReadOnlyDictionary<string,long> Blocks, IReadOnlyDictionary<string,long> BlockEntities, IReadOnlyList<string> Warnings);
 
+/// <summary>A chunk section's stored light: 2,048-byte nibble arrays, or null where the save leaves them out.</summary>
+public sealed record SectionLight(int Y, byte[]? Sky, byte[]? Block);
+
 public static class AreaInventory
 {
     public static AreaReport Scan(string worldPath, AreaSelection selection) => Scan(worldPath, selection, null);
 
     internal static AreaReport Scan(string worldPath, AreaSelection selection, List<Voxel>? voxels, List<SceneEntity>? blockEntities = null,
-        Action<int, int, IReadOnlyList<int>, IReadOnlyList<Voxel>>? visitChunk = null)
+        Action<int, int, IReadOnlyList<int>, IReadOnlyList<Voxel>>? visitChunk = null,
+        Action<int, int, IReadOnlyList<SectionLight>>? visitLight = null)
     {
         selection.Validate();
         var world=Path.GetFullPath(worldPath);
@@ -40,7 +44,9 @@ public static class AreaInventory
                 var localBlocks=new Dictionary<string,long>(); var localEntities=new Dictionary<string,long>();
                 var localVoxels = voxels is null && visitChunk is null ? null : new List<Voxel>();
                 var sections = visitChunk is null ? null : new List<int>();
-                Count(nbt,pos.Item1,pos.Item2,points,selection,localBlocks,localEntities,localVoxels,sections);
+                var lights = visitLight is null ? null : new List<SectionLight>();
+                Count(nbt,pos.Item1,pos.Item2,points,selection,localBlocks,localEntities,localVoxels,sections,lights);
+                if(lights is not null) visitLight!(pos.Item1,pos.Item2,lights);
                 if(localVoxels is not null)
                 {
                     voxels?.AddRange(localVoxels);
@@ -100,7 +106,7 @@ public static class AreaInventory
         var nbt=new NbtFile(new NbtOptions { Flavor=NbtFlavor.Java,MaxAllocation=64*1024*1024,ValidateOnRead=true });
         nbt.LoadFromStream(data,mode); return nbt.RootTag;
     }
-    private static void Count(NbtCompound chunk,int cx,int cz,List<(int X,int Z)> points,AreaSelection selection,Dictionary<string,long> blocks,Dictionary<string,long> entities, List<Voxel>? voxels, List<int>? knownSections)
+    private static void Count(NbtCompound chunk,int cx,int cz,List<(int X,int Z)> points,AreaSelection selection,Dictionary<string,long> blocks,Dictionary<string,long> entities, List<Voxel>? voxels, List<int>? knownSections, List<SectionLight>? lights = null)
     {
         if(chunk["DataVersion"] is not NbtInt version || version.Value<2860) throw new NotSupportedException("僅支援 1.18+ 區塊。");
         if(chunk["xPos"] is not NbtInt xPos || xPos.Value!=cx || chunk["zPos"] is not NbtInt zPos || zPos.Value!=cz) throw new InvalidDataException("區塊座標不一致。");
@@ -112,6 +118,9 @@ public static class AreaInventory
             if(tag is not NbtCompound section || section["Y"] is not NbtByte sy) throw new InvalidDataException("區段 Y 無效。");
             int bottom=unchecked((sbyte)sy.Value)*16;
             if(!seen.Add(bottom)) throw new InvalidDataException("重複區段。");
+            // Light is kept one section beyond the height range too: faces at the edges look into it.
+            if(lights is not null && bottom<=hi+16 && bottom+15>=lo-16)
+                lights.Add(new(bottom/16,(section["SkyLight"] as NbtByteArray)?.Value,(section["BlockLight"] as NbtByteArray)?.Value));
             if(bottom>hi || bottom+15<lo) continue;
             if(section["block_states"] is not NbtCompound states) continue;
             if(states["palette"] is not NbtList palette || palette.Count==0 || palette.Count>4096) throw new InvalidDataException("調色盤無效。");

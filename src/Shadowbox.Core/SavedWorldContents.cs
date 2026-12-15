@@ -31,7 +31,7 @@ public sealed record SavedWorldContents(VoxelScene Scene, IReadOnlyList<SavedFlu
                     ? Math.Clamp(value, 0, 15) : 0;
                 fluids.Add((block.X, block.Y, block.Z), new(block, kind, level, 0, 0, 0));
             }
-        });
+        }, terrain.AddLight);
         // Only blocks drawn by a block-entity renderer (chests, beds, signs…) leave the terrain mesh;
         // hoppers, furnaces, barrels and the like keep their ordinary block models.
         foreach (var entity in blockEntities)
@@ -104,6 +104,54 @@ public sealed class SavedTerrain
     }
 
     private int Index(int x, int y, int z) => (y - _y) * _plane + (z - _z) * _width + x - _x;
+
+    // Stored light per chunk section, one byte per cell (sky × 16 + block). A section whose cells all hold the same
+    // value (open sky, solid rock) shares a one-byte array from Uniform instead of keeping 4,096 bytes.
+    private readonly Dictionary<(int X, int Y, int Z), byte[]> _light = new();
+    private static readonly byte[][] Uniform = Enumerable.Range(0, 256).Select(i => new[] { (byte)i }).ToArray();
+
+    /// <summary>Sections holding a full light array, and sections stored as one value; for memory reports.</summary>
+    public (int Full, int Uniform) LightSections => (_light.Values.Count(a => a.Length > 1), _light.Values.Count(a => a.Length == 1));
+
+    /// <summary>
+    /// Keeps a chunk's stored light. Where a section leaves out its sky light, the game takes it from the lowest layer
+    /// of the nearest section above that has one (full daylight if there is none); missing block light is 0.
+    /// </summary>
+    internal void AddLight(int cx, int cz, IReadOnlyList<SectionLight> sections)
+    {
+        byte[]? above = null;   // lowest layer (256 sky values) of the nearest section above with sky light
+        foreach (var section in sections.OrderByDescending(s => s.Y))
+        {
+            var cells = new byte[4096];
+            bool uniform = true;
+            for (int i = 0; i < 4096; i++)
+            {
+                int sky = section.Sky is { Length: >= 2048 } s ? s[i >> 1] >> ((i & 1) * 4) & 15 : above?[i & 255] ?? 15;
+                int block = section.Block is { Length: >= 2048 } b ? b[i >> 1] >> ((i & 1) * 4) & 15 : 0;
+                cells[i] = (byte)(sky << 4 | block);
+                uniform &= cells[i] == cells[0];
+            }
+            if (section.Sky is { Length: >= 2048 })
+            {
+                above ??= new byte[256];
+                for (int i = 0; i < 256; i++) above[i] = (byte)(cells[i] >> 4);
+            }
+            _light[(cx, section.Y, cz)] = uniform ? Uniform[cells[0]] : cells;
+        }
+    }
+
+    /// <summary>
+    /// Stored light of a cell (air included) as sky × 16 + block, straight from the save; full daylight where the save
+    /// has none (above the highest section) and outside the selection, so the cut sides of a selection stay readable
+    /// instead of taking the darkness of the rock beyond them.
+    /// </summary>
+    public byte Light(int x, int y, int z)
+    {
+        if ((uint)(x - _x) >= _width || (uint)(y - _y) >= _height || (uint)(z - _z) >= _depth ||
+            !_columns[(z - _z) * _width + x - _x]) return BlockLighting.Daylight;
+        if (!_light.TryGetValue((x >> 4, y >> 4, z >> 4), out var cells)) return BlockLighting.Daylight;
+        return cells.Length == 1 ? cells[0] : cells[((y & 15) << 8) | ((z & 15) << 4) | (x & 15)];
+    }
 
     internal void AddChunk(int cx, int cz, IReadOnlyList<int> sections, IReadOnlyList<Voxel> blocks)
     {

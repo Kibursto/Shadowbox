@@ -32,7 +32,20 @@ public partial class SavedContentsSmoke : Node
             var resources = args.Length > 2 ? args[2] : null;
             preview.OpenSavedContents(contents, resources);
             if (resources is not null)
+            {
                 Check(preview.PreviewMesh.SurfaceGetMaterial(0) is ShaderMaterial, "Terrain did not use client textures");
+                // Lighting: the shared block shader takes the stored light out of the texture coordinates.
+                var material = (ShaderMaterial)preview.PreviewMesh.SurfaceGetMaterial(0);
+                Check(material.Shader.Code.Contains("sb_lightmap"), "Block shader has no lightmap");
+                var uv = preview.PreviewMesh.SurfaceGetArrays(0)[(int)Mesh.ArrayType.TexUV].AsVector2Array();
+                Check(uv.Length > 0 && uv.All(v => v.X >= 1 && v.Y >= 1), "Terrain vertices carry no light");
+                Check(uv.Any(v => Mathf.Floor(v.X / 4) > 0), "No terrain face has sky light");
+            }
+            // The view opens at the save's time (fixture level.dat: DayTime 6000, noon); time and style switch freely.
+            Check(Mathf.IsEqualApprox((float)preview.DayNight.Time, DayCycle.Noon), "Did not start at the saved DayTime");
+            preview.SetTime(DayCycle.Midnight, false);
+            foreach (int style in new[] { 1, 2, 3, 0 }) preview.SetLightStyle(style);
+            Check(preview.DayNight.StyleIndex == 0 && Mathf.IsEqualApprox((float)preview.DayNight.Time, DayCycle.Midnight), "Time or style not applied");
             await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
             // Saved mobs are actors (same models as the simulation); entity-rendered blocks get vanilla models.
             var actors = All(preview).OfType<ObservedActors>().Single();

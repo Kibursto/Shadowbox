@@ -15,6 +15,8 @@ internal partial class ObservedActors : Node3D
         public float Step;
         public float HeadTurn, HeadTarget;
         public bool Moving;
+        public Vector3I LightCell = new(int.MinValue, 0, 0);
+        public Color Light = LightingShader.Instance(BlockLighting.Daylight);
     }
 
     private sealed class Batch
@@ -65,11 +67,13 @@ internal partial class ObservedActors : Node3D
                     "minecraft:item" or "minecraft:experience_orb" => new Color("ecca61"),
                     _ => new Color("8ca7a5")
                 };
-                meshes = [new BoxMesh { Material = new StandardMaterial3D { AlbedoColor = color } }];
+                meshes = [new BoxMesh { Material = EntityMeshBuilder.Skin(null, color) }];
             }
+            EntityMeshBuilder.UseInstanceLight(meshes);
             _parts = meshes.Select(mesh =>
             {
-                var multi = new MultiMesh { TransformFormat = MultiMesh.TransformFormatEnum.Transform3D, Mesh = mesh };
+                // Custom data carries each actor's light (sky, block) to the shared entity shader.
+                var multi = new MultiMesh { TransformFormat = MultiMesh.TransformFormatEnum.Transform3D, UseCustomData = true, Mesh = mesh };
                 parent.AddChild(new MultiMeshInstance3D { Multimesh = multi });
                 return multi;
             }).ToArray();
@@ -84,6 +88,7 @@ internal partial class ObservedActors : Node3D
             for (int i = 0; i < Actors.Count; i++)
             {
                 var actor = Actors[i];
+                foreach (var part in _parts) part.SetInstanceCustomData(i, actor.Light);
                 var basis = new Basis(Vector3.Up, actor.Yaw);
                 var sample = actor.Sample;
                 float width = Math.Max(.05f, sample.Width);
@@ -140,6 +145,7 @@ internal partial class ObservedActors : Node3D
     private Func<string, Texture2D?> _villagerSkin = _ => null;
     private Func<string, string, string?, string> _look = (_, _, _) => "";
     private Func<string, Texture2D?> _texture = _ => null;
+    private Func<int, int, int, byte>? _light;
     private float _elapsed, _duration;
     private long? _tick;
     private bool _paused;
@@ -152,9 +158,11 @@ internal partial class ObservedActors : Node3D
     /// <param name="villagerSkin">Composited skin for an appearance key.</param>
     /// <param name="look">Appearance key (<see cref="MobModels.Look"/>) for an entity type, actor id and what it carries.</param>
     /// <param name="texture">Entity texture from the client JAR by texture id, e.g. "minecraft:entity/pig/temperate_pig".</param>
+    /// <param name="light">Stored light of a world cell (sky × 16 + block); actors take it at eye height, as the game does.</param>
     public void Configure(int originX, int originZ, Func<string, string> appearance, Func<string, Texture2D?> villagerSkin,
-        Func<string, string, string?, string>? look = null, Func<string, Texture2D?>? texture = null)
+        Func<string, string, string?, string>? look = null, Func<string, Texture2D?>? texture = null, Func<int, int, int, byte>? light = null)
     {
+        _light = light;
         _look = look ?? ((_, _, _) => "");
         _texture = texture ?? (_ => null);
         _originX = originX;
@@ -255,6 +263,16 @@ internal partial class ObservedActors : Node3D
             var swing = actor.Moving && t < 1 ? Mathf.Sin(actor.Phase) * .6f : 0;
             actor.Step = Mathf.MoveToward(actor.Step, swing, delta * 7f);
             actor.HeadTurn = Mathf.MoveToward(actor.HeadTurn, Mathf.Clamp(actor.HeadTarget, -1.3f, 1.3f), delta * 4f);
+            if (_light is not null)
+            {
+                var cell = new Vector3I(Mathf.FloorToInt(actor.Position.X) + _originX,
+                    Mathf.FloorToInt(actor.Position.Y + actor.Sample.Height * .85f), Mathf.FloorToInt(actor.Position.Z) + _originZ);
+                if (cell != actor.LightCell)
+                {
+                    actor.LightCell = cell;
+                    actor.Light = LightingShader.Instance(_light(cell.X, cell.Y, cell.Z));
+                }
+            }
         }
         foreach (var batch in _batches.Values) batch.Draw();
         if (t >= 1 && _actors.Values.All(a => a.Step == 0 && a.HeadTurn == Mathf.Clamp(a.HeadTarget, -1.3f, 1.3f))) SetProcess(false);

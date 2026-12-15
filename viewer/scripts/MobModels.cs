@@ -485,13 +485,8 @@ internal static class MobModels
         var materials = new[]
         {
             EntityMeshBuilder.Skin(first, new Color("8ca7a5")),
-            EntityMeshBuilder.Skin(second, Colors.White)
+            EntityMeshBuilder.Skin(second, Colors.White, tint)   // the slime's shell is see-through (tint alpha < 1)
         };
-        if (materials[1] is StandardMaterial3D wool)
-        {
-            wool.AlbedoColor = tint;
-            if (tint.A < 1) wool.Transparency = BaseMaterial3D.TransparencyEnum.Alpha;   // the slime's shell
-        }
         return model.Parts.Select(part =>
         {
             var texture = part.Layer == 0 ? first : second;

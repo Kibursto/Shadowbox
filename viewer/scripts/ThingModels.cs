@@ -158,8 +158,7 @@ internal static class ThingModels
                 arrays[(int)Mesh.ArrayType.Vertex] = v.ToArray();
                 arrays[(int)Mesh.ArrayType.TexUV] = uv.ToArray();
                 mesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, arrays);
-                var material = (StandardMaterial3D)EntityMeshBuilder.Skin(texture, tint);
-                if (texture is not null) material.AlbedoColor = tint;
+                var material = EntityMeshBuilder.Skin(texture, tint, tint);
                 mesh.SurfaceSetMaterial(mesh.GetSurfaceCount() - 1, material);
             }
         }
