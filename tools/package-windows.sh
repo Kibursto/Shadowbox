@@ -19,6 +19,7 @@ for doc in "${needed[@]}"; do
 done
 mkdir -p "$out/說明文件"
 cp "$repo"/docs/*.md "$out/說明文件/"
+[ -d "$repo/docs/images" ] && cp -r "$repo/docs/images" "$out/說明文件/"
 sed 's#docs/#說明文件/#g' "$repo/README.md" > "$out/使用說明.md"
 echo "copied 使用說明.md and $(ls "$out/說明文件" | wc -l) documents into $out"
 if [ $# -ge 2 ]; then
