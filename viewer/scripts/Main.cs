@@ -94,10 +94,10 @@ public partial class Main : Control
             SizeFlagsVertical = SizeFlags.ExpandFill,
             CustomMinimumSize = new Vector2(0, 110),   // the steps must stay readable in the default 780-pixel window
             SelectionEnabled = true,
-            Text = "1. 先關閉 Minecraft 裡的這個世界（世界是 ZIP 的話先解壓縮）。\n" +
-                "2. 按「選擇資料夾」，選裡面有 level.dat 的世界資料夾；在「Minecraft 資源」選 1.21.8 的客戶端 JAR（通常在 %APPDATA%\\.minecraft\\versions\\1.21.8\\1.21.8.jar）。\n" +
-                "3. 決定範圍：按「以玩家最後位置為中心」或「以世界出生點為中心」自動填四角，或自己依順時針、逆時針輸入四角 X、Z。\n" +
-                "4. 按「選區原況」回到你的基地：日夜、生物、箱子和天氣都在這裡。\n" +
+            Text = "選好世界和範圍後，按「選區原況」回到你的基地（日夜、生物、箱子、天氣都在這裡）。\n" +
+                "1. 關閉遊戲裡的這個世界，按「選擇資料夾」選有 level.dat 的世界（ZIP 先解壓縮）。\n" +
+                "2. 「Minecraft 資源」選 1.21.8 客戶端 JAR（.minecraft\\versions\\1.21.8\\1.21.8.jar）。\n" +
+                "3. 按「以玩家最後位置為中心」或「以世界出生點為中心」，或自己輸入四角 X、Z。\n" +
                 "其他功能：「統計選區」列出方塊種類與數量並可匯出 JSON；「產生 3D」只看方塊材質和模型；「指定區域範例」開啟內建的小範例。"
         };
         column.AddChild(_details);
@@ -178,12 +178,14 @@ public partial class Main : Control
         _radius = new LineEdit { Text = "64", CustomMinimumSize = new Vector2(80, 0) };
         centre.AddChild(_radius);
         centre.AddChild(new Label { Text = "格" });
-        _estimate = new Label { SizeFlagsHorizontal = SizeFlags.ExpandFill, AutowrapMode = TextServer.AutowrapMode.WordSmart };
+        _estimate = new Label { SizeFlagsHorizontal = SizeFlags.ExpandFill, ClipText = true, MouseFilter = MouseFilterEnum.Pass };
         centre.AddChild(_estimate);
         fromPlayer.Pressed += () => Centre(true);
         fromSpawn.Pressed += () => Centre(false);
         foreach (var field in _coordinates) field.TextChanged += _ => UpdateEstimate();
         _fullHeight.Toggled += _ => UpdateEstimate();
+        _minY.TextChanged += _ => UpdateEstimate();
+        _maxY.TextChanged += _ => UpdateEstimate();
         UpdateEstimate();
         var action = new HBoxContainer(); column.AddChild(action);
         action.AddChild(new Label { Text = "四角依繞行順序輸入，包含邊界；全高度：主世界 -64～319，其他 0～255。", AutowrapMode = TextServer.AutowrapMode.WordSmart, SizeFlagsHorizontal = SizeFlags.ExpandFill });
@@ -249,10 +251,13 @@ public partial class Main : Control
         try { selection = ReadSelection(); }
         catch (ArgumentException) { _estimate.Text = ""; return; }
         long chunks = selection.ChunkCount;
-        int megabytes = AreaSelection.EstimatedMegabytes(chunks);
-        bool large = chunks > 300;
-        _estimate.Text = $"約 {chunks:N0} 個區塊 · 選區原況約需 {(megabytes >= 1000 ? $"{megabytes / 1024.0:0.0} GB" : $"{megabytes:N0} MB")} 記憶體" +
-            (large ? "（超過 300 個區塊，載入會很慢，記憶體可能超過 1 GB；建議縮小範圍）" : "");
+        int megabytes = AreaSelection.EstimatedMegabytes(chunks, selection.HeightFraction);
+        bool large = megabytes > 1024;
+        string amount = megabytes > 1024 ? $"{megabytes / 1024.0:0.0} GB" : $"{megabytes:N0} MB";
+        // One short line, so it never wraps and pushes the page down; the details are in the tooltip.
+        _estimate.Text = $"{chunks:N0} 區塊，記憶體約 {amount}" + (large ? "，建議縮小範圍" : "");
+        _estimate.TooltipText = "粗估：播放伺服器錄製時的記憶體，依實測推算" + (selection.FullHeight ? "（全高度）" : "（已按所選高度縮小）") +
+            "。載入時的短暫高峰會更高。" + (large ? "\n估計超過 1 GB：載入會很慢，電腦記憶體不夠時可能卡住。" : "");
         _estimate.Modulate = large ? new Color("ffb36b") : Colors.White;
     }
 

@@ -16,10 +16,24 @@ public sealed record AreaSelection(string Dimension, Corner[] Corners, bool Full
     public static Corner[] Square(int x, int z, int radius) =>
         [new(x - radius, z - radius), new(x + radius, z - radius), new(x + radius, z + radius), new(x - radius, z + radius)];
     /// <summary>
-    /// Rough memory of the 3D view of this many full-height chunks with the client JAR, in MB: measured 2026-12 on
-    /// software rendering as about 270 MB for the empty program plus 1.6 MB a chunk (300 chunks ≈ 750 MB, loading peaks higher).
+    /// Rough memory of 選區原況 while a server recording plays, in MB, for this many chunks. Fitted to measurements made
+    /// 2026-12 on software rendering with the client JAR (88 chunks ≈ 620 MB and 300 chunks ≈ 750 MB idle, about
+    /// 110 MB more while playing): ≈ 680 MB plus 0.65 MB a chunk at full height. A lower height range keeps only part
+    /// of the per-chunk share (the surface stays). Loading peaks higher than this.
     /// </summary>
-    public static int EstimatedMegabytes(long chunks) => (int)Math.Round(270 + 1.6 * chunks);
+    public static int EstimatedMegabytes(long chunks, double heightFraction = 1) =>
+        (int)Math.Round(680 + 0.65 * chunks * (0.35 + 0.65 * Math.Clamp(heightFraction, 0, 1)));
+
+    /// <summary>The chosen height range as a share of the dimension's full height.</summary>
+    public double HeightFraction
+    {
+        get
+        {
+            var full = new AreaSelection(Dimension, Corners, true, 0, 0).Height;
+            var (lo, hi) = Height;
+            return Math.Clamp((hi - lo + 1) / (double)(full.Max - full.Min + 1), 0, 1);
+        }
+    }
     private static long Cross(Corner a, Corner b, Corner c) => ((long)b.X-a.X)*(c.Z-a.Z)-((long)b.Z-a.Z)*(c.X-a.X);
     private static bool On(Corner a, Corner b, Corner p) => Cross(a,b,p)==0 && p.X>=Math.Min(a.X,b.X) && p.X<=Math.Max(a.X,b.X) && p.Z>=Math.Min(a.Z,b.Z) && p.Z<=Math.Max(a.Z,b.Z);
     private static bool Intersects(Corner a, Corner b, Corner c, Corner d) => On(a,b,c)||On(a,b,d)||On(c,d,a)||On(c,d,b)||(Math.Sign(Cross(a,b,c))!=Math.Sign(Cross(a,b,d)) && Math.Sign(Cross(c,d,a))!=Math.Sign(Cross(c,d,b)));

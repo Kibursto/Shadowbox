@@ -188,17 +188,17 @@ public partial class VoxelPreview : Window
         // Saved mobs are drawn with the same models the recording animates, standing where the save left them.
         actors.Apply(0, SavedActors.Of(savedEntities));
 
-        var labels = new Label { Text = DescribeContents(contents), MouseFilter = Control.MouseFilterEnum.Pass };
+        var labels = new Label { Text = DescribeContents(contents), MouseFilter = Control.MouseFilterEnum.Pass, AutowrapMode = TextServer.AutowrapMode.WordSmart };
         _previewToolbar.AddChild(labels);
-        var actions = new HBoxContainer();
+        var actions = new HFlowContainer();   // wraps in a narrow window instead of widening the toolbar past it
         _previewToolbar.AddChild(actions);
         var localButton = new Button { Text = "播放伺服器錄製", Disabled = true,
             TooltipText = "生物和液體的活動由真正的 Minecraft 伺服器錄下，Shadowbox 只負責播放，不做任何推算。\n" +
-                "這個選區有錄製檔時才能按；怎麼錄製見說明文件 docs/recorded-only.md。" };
+                "這個選區有錄製檔時才能按；怎麼錄製見程式資料夾裡的「說明文件\\recorded-only.md」。" };
         _localButton = localButton;
         actions.AddChild(localButton);
         var pick = new Button { Text = "接上 Minecraft 觀測",
-            TooltipText = "選擇 Shadowbox 觀測模組在世界副本旁寫出的 shadowbox-observation.json，即時跟著遊戲更新。\n說明見 docs/recorded-only.md。" };
+            TooltipText = "選擇 Shadowbox 觀測模組在世界副本旁寫出的 shadowbox-observation.json，即時跟著遊戲更新。\n說明見程式資料夾裡的「說明文件\\world-observation.md」。" };
         actions.AddChild(pick);
         bool savedVillagers = savedEntities.Any(e => e.Id == "minecraft:villager");
         var follow = new Button { Text = "跟拍村民", Disabled = !savedVillagers,
@@ -229,7 +229,7 @@ public partial class VoxelPreview : Window
             replay.Load(recordings[i], _machineAssets!, scene.Report, contents.Terrain);
             foreach (var c in recordings[i].Frames[0].Changes)
                 if (c.State != MachineRecording.Air && BlockCollision.Top(MachineRecording.Name(c.State)) > 0) Weather.Cover(c.X - x, c.Z - z, c.Y);
-            var row = new HBoxContainer();
+            var row = new HFlowContainer();
             _previewToolbar.AddChild(row);
             string title = System.IO.Path.GetFileName(machinePaths[i]);
             row.AddChild(new Label { Text = "機器：" + (title.Length > 28 ? title[..28] + "…" : title), TooltipText = machinePaths[i] });
@@ -243,7 +243,7 @@ public partial class VoxelPreview : Window
             row.AddChild(state);
             _machines.Add((replay, power, state));
         }
-        var machineButton = new Button { Text = "加入機器錄製", TooltipText = "Shadowbox MachineRecorder 錄下的機器（.jsonl 或 .jsonl.gz），加入後可以隨時開機、關機。\n怎麼錄製見說明文件 docs/weather-and-machine-switch.md。" };
+        var machineButton = new Button { Text = "加入機器錄製", TooltipText = "Shadowbox MachineRecorder 錄下的機器（.jsonl 或 .jsonl.gz），加入後可以隨時開機、關機。\n怎麼錄製見程式資料夾裡的「說明文件\\weather-and-machine-switch.md」。" };
         actions.AddChild(machineButton);
         var machineDialog = new FileDialog
         {
@@ -258,7 +258,7 @@ public partial class VoxelPreview : Window
             VoxelPreview? next = null;
             try
             {
-                next = new VoxelPreview();
+                next = new VoxelPreview { ShowStartHint = false };
                 GetParent().AddChild(next);
                 next.OpenSavedContents(contents, resources, overlays, machinePaths.Append(path));
                 next.Position = Position;
@@ -269,6 +269,7 @@ public partial class VoxelPreview : Window
                 next.SetTime(DayNight.Time, DayNight.Flowing, DayNight.Speed);
                 next.DayNight.DayTime = DayNight.DayTime;
                 next.SetLightStyle(DayNight.StyleIndex);
+                next.ToolbarCollapsed = ToolbarCollapsed;
                 QueueFree();
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or System.Text.Json.JsonException or InvalidOperationException)
@@ -277,7 +278,7 @@ public partial class VoxelPreview : Window
                 labels.Text = "無法加入機器錄製：" + ex.Message;
             }
         };
-        var bot = new Button { Text = "播放假人錄製", TooltipText = "Shadowbox Recorder（伺服器端錄製）錄下的 Epic Fight 假人演示 .jsonl。\n怎麼錄製見說明文件 docs/bot-recorder.md。" };
+        var bot = new Button { Text = "播放假人錄製", TooltipText = "Shadowbox Recorder（伺服器端錄製）錄下的 Epic Fight 假人演示 .jsonl。\n怎麼錄製見程式資料夾裡的「說明文件\\bot-recorder.md」。" };
         actions.AddChild(bot);
         var botDialog = new FileDialog
         {
@@ -328,7 +329,7 @@ public partial class VoxelPreview : Window
         bool InMachine(double bx, double by, double bz) => machineBoxes.Any(m =>
             bx >= m.Min.X && bx < m.Max.X + 1 && by >= m.Min.Y && by < m.Max.Y + 1 && bz >= m.Min.Z && bz < m.Max.Z + 1);
         string noRecording = DescribeContents(contents) + "\n這個選區還沒有伺服器錄製：生物和液體照存檔原狀靜止顯示。" +
-            "要讓牠們動起來，先用 Shadowbox 觀測模組在伺服器上錄製（做法見說明文件 docs/recorded-only.md），再按「載入伺服器錄製」。";
+            "要讓牠們動起來，先用 Shadowbox 觀測模組在伺服器上錄製（做法見程式資料夾裡的「說明文件\\recorded-only.md」），再按「載入伺服器錄製」。";
         // Looking away from everything that moves pauses playback; after a while the recording itself is let go.
         float[][]? movingBounds = null;
         string? loadedFrom = null;
@@ -571,7 +572,7 @@ public partial class VoxelPreview : Window
             }
         }
 
-        var load = new Button { Text = "載入伺服器錄製", TooltipText = "選擇 Shadowbox 觀測模組在伺服器上錄下的 " + LifeRecording.FileName + "。\n怎麼錄製見說明文件 docs/recorded-only.md。" };
+        var load = new Button { Text = "載入伺服器錄製", TooltipText = "選擇 Shadowbox 觀測模組在伺服器上錄下的 " + LifeRecording.FileName + "。\n怎麼錄製見程式資料夾裡的「說明文件\\recorded-only.md」。" };
         actions.AddChild(load);
         var lifeDialog = new FileDialog
         {
@@ -781,6 +782,9 @@ public partial class VoxelPreview : Window
     /// <summary>The slider runs by the clock, 00:00 at the left; tick 0 is 06:00.</summary>
     private static double SliderValue(double ticks) => (ticks + 6000) % DayCycle.DayLength;
     private static double SliderTicks(double value) => (value + DayCycle.DayLength - 6000) % DayCycle.DayLength;
+
+    /// <summary>Say 「你離開時是…」 on opening; off for a window that is reopened and takes over the previous one's time.</summary>
+    public bool ShowStartHint { get; set; } = true;
 
     /// <summary>Whether the toolbar is folded down to its title row (Tab or F1).</summary>
     public bool ToolbarCollapsed
@@ -1016,15 +1020,16 @@ public partial class VoxelPreview : Window
         outer.Theme=new Theme { DefaultFont=new SystemFont { FontNames=new[]{"Microsoft JhengHei","Noto Sans CJK TC","sans-serif"} },DefaultFontSize=16 };
         // The title row stays when the toolbar is folded; everything else is in the body.
         var header=new HBoxContainer();outer.AddChild(header);
-        header.AddChild(new Label { Text=description,SizeFlagsHorizontal=Control.SizeFlags.ExpandFill,ClipText=true });
+        // The fold button comes first and the title clips, so the button stays on screen in the narrowest window.
         _collapse=new Button { Text="收起工具列 ▲",TooltipText="把工具列收成一行，讓出畫面（快捷鍵：Tab 或 F1）",FocusMode=Control.FocusModeEnum.None };
         header.AddChild(_collapse);
+        header.AddChild(new Label { Text=description,SizeFlagsHorizontal=Control.SizeFlags.ExpandFill,ClipText=true,TooltipText=description,MouseFilter=Control.MouseFilterEnum.Pass });
         _collapse.Pressed+=()=>ToolbarCollapsed=!ToolbarCollapsed;
         var toolbar=new VBoxContainer();outer.AddChild(toolbar);_previewToolbar=toolbar;_toolbarBody=toolbar;
-        toolbar.AddChild(new Label { Text="左鍵或右鍵拖曳：旋轉 · 中鍵拖曳：平移 · 滾輪：縮放 · WASD：移動 · 空白鍵／Shift（或 E／Q）：升降 · Tab：收起工具列" });
+        toolbar.AddChild(new Label { Text="左鍵或右鍵拖曳：旋轉 · 中鍵拖曳：平移 · 滾輪：縮放 · WASD：移動 · 空白鍵／Shift（或 E／Q）：升降 · Tab：收起工具列",AutowrapMode=TextServer.AutowrapMode.WordSmart });
         _previewNotes = new Label { Text=notes,Visible=notes.Length>0,AutowrapMode=TextServer.AutowrapMode.WordSmart,SizeFlagsHorizontal=Control.SizeFlags.ExpandFill };
         toolbar.AddChild(_previewNotes);
-        var buttons=new HBoxContainer();toolbar.AddChild(buttons);
+        var buttons=new HFlowContainer();toolbar.AddChild(buttons);
         var surface=new Button { Text="地表視角" };buttons.AddChild(surface);
         surface.Pressed+=()=>{_followedVillager=null;FollowBot=false;_target=_surfaceTarget;_distance=_surfaceDistance;_pitch=0.65f;};
         var whole=new Button { Text="完整選區" };buttons.AddChild(whole);
@@ -1037,46 +1042,52 @@ public partial class VoxelPreview : Window
             play.Disabled=players.All(p=>p.GetAnimationList().All(n=>n=="RESET"));
             play.Pressed+=()=>{foreach(var player in players){if(player.IsPlaying())player.Pause();else{var animation=player.GetAnimationList().FirstOrDefault(n=>n!="RESET");if(animation is not null){player.GetAnimation(animation).LoopMode=Animation.LoopModeEnum.Linear;player.Play(animation);}}}};
         }
-        var weatherRow=new HBoxContainer();toolbar.AddChild(weatherRow);
-        weatherRow.AddChild(new Label { Text="天氣" });
+        // Rows are flow containers of small groups: in a narrow window a group moves to the next line, never off screen.
+        var weatherRow=new HFlowContainer();toolbar.AddChild(weatherRow);
+        var weatherGroup=new HBoxContainer();weatherRow.AddChild(weatherGroup);
+        weatherGroup.AddChild(new Label { Text="天氣" });
         _weatherKind=new OptionButton { TooltipText="隨時切換；和遊戲一樣約 5 秒漸變。下雨時寒冷生態域下雪、乾燥生態域不下；選「下雪」則全區下雪。" };
         foreach(var name in new[]{"晴天","下雨","雷雨","下雪"})_weatherKind.AddItem(name);
-        weatherRow.AddChild(_weatherKind);
-        weatherRow.AddChild(new Label { Text="強度" });
-        _weatherStrength=new HSlider { MinValue=10,MaxValue=100,Step=5,Value=100,CustomMinimumSize=new Vector2(160,0),SizeFlagsVertical=Control.SizeFlags.ShrinkCenter };
-        weatherRow.AddChild(_weatherStrength);
-        _weatherState=new Label();weatherRow.AddChild(_weatherState);
-        weatherRow.AddChild(new Control { SizeFlagsHorizontal=Control.SizeFlags.ExpandFill });
+        weatherGroup.AddChild(_weatherKind);
+        var strengthGroup=new HBoxContainer();weatherRow.AddChild(strengthGroup);
+        strengthGroup.AddChild(new Label { Text="強度" });
+        _weatherStrength=new HSlider { MinValue=10,MaxValue=100,Step=5,Value=100,CustomMinimumSize=new Vector2(140,0),SizeFlagsVertical=Control.SizeFlags.ShrinkCenter };
+        strengthGroup.AddChild(_weatherStrength);
+        _weatherState=new Label();strengthGroup.AddChild(_weatherState);
         Memory=new MemoryMeter { Name="Memory" };weatherRow.AddChild(Memory);
-        var timeRow=new HBoxContainer();toolbar.AddChild(timeRow);
-        timeRow.AddChild(new Label { Text="時間" });
+        var timeRow=new HFlowContainer();toolbar.AddChild(timeRow);
+        var presets=new HBoxContainer();timeRow.AddChild(presets);
+        presets.AddChild(new Label { Text="時間" });
         foreach(var (name,ticks) in TimePresets)
         {
             var preset=new Button { Text=name,TooltipText=$"跳到{name}（{DayCycle.Clock(ticks)}）" };
-            timeRow.AddChild(preset);_timePresets.Add(preset);
+            presets.AddChild(preset);_timePresets.Add(preset);
             preset.Pressed+=()=>{DayNight.Time=ticks;_timeSlider.SetValueNoSignal(SliderValue(DayNight.Time));};
         }
-        _timeSlider=new HSlider { MinValue=0,MaxValue=DayCycle.DayLength-1,Step=10,Value=SliderValue(DayNight.Time),CustomMinimumSize=new Vector2(200,0),SizeFlagsVertical=Control.SizeFlags.ShrinkCenter,
+        var clockGroup=new HBoxContainer();timeRow.AddChild(clockGroup);
+        _timeSlider=new HSlider { MinValue=0,MaxValue=DayCycle.DayLength-1,Step=10,Value=SliderValue(DayNight.Time),CustomMinimumSize=new Vector2(180,0),SizeFlagsVertical=Control.SizeFlags.ShrinkCenter,
             TooltipText="拖曳調整時間：最左邊 00:00，中間 12:00，最右邊 24:00。" };
-        timeRow.AddChild(_timeSlider);
-        _clock=new Label { Text=DayCycle.Clock(DayNight.Time),CustomMinimumSize=new Vector2(56,0) };timeRow.AddChild(_clock);
-        _noDayNight=new Label { Text="此風格不分日夜",Visible=false };timeRow.AddChild(_noDayNight);
+        clockGroup.AddChild(_timeSlider);
+        _clock=new Label { Text=DayCycle.Clock(DayNight.Time),CustomMinimumSize=new Vector2(56,0) };clockGroup.AddChild(_clock);
+        _noDayNight=new Label { Text="此風格不分日夜",Visible=false };clockGroup.AddChild(_noDayNight);
+        var flowGroup=new HBoxContainer();timeRow.AddChild(flowGroup);
         _timeFlow=new CheckButton { Text="時間流動",ButtonPressed=DayNight.Flowing,TooltipText="讓日夜自己轉。1× 和遊戲一樣，一天 20 分鐘。" };
-        timeRow.AddChild(_timeFlow);
+        flowGroup.AddChild(_timeFlow);
         _speed=new OptionButton { TooltipText="時間流動的速度（關掉「時間流動」時不能選）" };
         foreach(var (name,_) in Speeds)_speed.AddItem(name);
-        timeRow.AddChild(_speed);
-        timeRow.AddChild(new Label { Text="光影" });
+        flowGroup.AddChild(_speed);
+        var styleGroup=new HBoxContainer();timeRow.AddChild(styleGroup);
+        styleGroup.AddChild(new Label { Text="光影" });
         _lightStyle=new OptionButton { TooltipText="原版：和遊戲預設亮度一樣。柔和：陰影較淺、帶一點暖色和薄霧。暖色夜晚：火把更暖、夜色更藍。不套用光照：全部照亮，不分日夜。\n明暗用存檔裡記下的天空光和方塊光。" };
         foreach(var style in LightStyle.All)_lightStyle.AddItem(style.Name);
         _lightStyle.Selected=DayNight.StyleIndex;
-        timeRow.AddChild(_lightStyle);
+        styleGroup.AddChild(_lightStyle);
         // Where the day starts: said for a moment beside the time row, since opening at night can look like a fault.
-        _timeHint=new Label { Modulate=new Color("ffe9a8") };toolbar.AddChild(_timeHint);
+        _timeHint=new Label { Modulate=new Color("ffe9a8"),AutowrapMode=TextServer.AutowrapMode.WordSmart };toolbar.AddChild(_timeHint);
         _timeHint.Text=_startFromSave
             ? $"你離開時是第 {(long)(DayNight.DayTime/DayCycle.DayLength)+1:N0} 天 {DayCycle.Clock(DayNight.Time)}，從那時開始；可以按「中午」等按鈕換時間。"
             : "讀不到存檔的時間，從中午開始。";
-        _timeHint.Visible=contentsRoot is not null;
+        _timeHint.Visible=contentsRoot is not null&&ShowStartHint;
         _timeHintUntil=Time.GetTicksMsec()+15000;
         _timeSlider.ValueChanged+=value=>DayNight.Time=SliderTicks(value);
         _timeFlow.Toggled+=on=>{DayNight.Flowing=on;UpdateTimeControls();};
@@ -1121,6 +1132,9 @@ public partial class VoxelPreview : Window
             if(_timeHint.Visible&&Time.GetTicksMsec()>_timeHintUntil)_timeHint.Visible=false;
         }
         if(_previewNotes is not null&&_previewNotes.Visible!=(_previewNotes.Text.Length>0))_previewNotes.Visible=_previewNotes.Text.Length>0;
+        // Containers grow to fit but never shrink: after a wider window, a fold or a hidden line, fit the toolbar again.
+        if(_toolbarPanel is not null&&_toolbarPanel.Size.Y>_toolbarPanel.GetCombinedMinimumSize().Y+.5f)
+            _toolbarPanel.Size=new Vector2(_toolbarPanel.Size.X,0);
         foreach(var (machine,_,state) in _machines)
         {
             string text=Describe(machine);

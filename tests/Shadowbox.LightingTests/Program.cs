@@ -113,7 +113,9 @@ try
         (long)(AreaSelection.Chunk(799) - AreaSelection.Chunk(511) + 1) * (AreaSelection.Chunk(-430) - AreaSelection.Chunk(-718) + 1), "chunk count of the bounding box");
     Check(new AreaSelection("overworld", [new(511, -688), new(800, -688), new(800, -461), new(511, -461)], true, 0, 0).ChunkCount == 300,
         "the 300-chunk test area counts 300");
-    Check(AreaSelection.EstimatedMegabytes(300) is > 700 and < 800, "estimate matches the measured 300-chunk area");
+    Check(AreaSelection.EstimatedMegabytes(300) is > 840 and < 900, "estimate matches the 300-chunk area while playing (≈ 860 MB)");
+    Check(AreaSelection.EstimatedMegabytes(300, .25) < AreaSelection.EstimatedMegabytes(300), "a lower height range estimates less");
+    Check(new AreaSelection("overworld", AreaSelection.Square(0, 0, 8), false, 0, 95).HeightFraction == .25, "height share of the range");
 }
 finally { Directory.Delete(levelFolder, true); }
 Console.WriteLine($"PASS: {passed} checks — day cycle, lightmap, styles, face light, emission, stored light lookup, area helpers");

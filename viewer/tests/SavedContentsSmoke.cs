@@ -62,6 +62,23 @@ public partial class SavedContentsSmoke : Node
             Check(panel.Size.Y < open / 3, $"Folded toolbar does not free the screen ({panel.Size.Y} of {open})");
             preview.ToolbarCollapsed = false;
             await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            // At the smallest window the toolbar wraps instead of running past the edge, folded or not.
+            var size = preview.Size;
+            preview.Size = new Vector2I(700, 560);
+            var fold = All(preview).OfType<Button>().Single(b => b.Text.Contains("工具列"));
+            foreach (bool folded in new[] { false, true })
+            {
+                preview.ToolbarCollapsed = folded;
+                for (int i = 0; i < 3; i++) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                Check(panel.GetGlobalRect().End.X <= 700 && fold.GetGlobalRect().End.X <= 700 && fold.GetGlobalRect().Position.X >= 0,
+                    $"Toolbar wider than a 700-pixel window (folded {folded}: panel ends at {panel.GetGlobalRect().End.X}, button at {fold.GetGlobalRect().End.X})");
+            }
+            preview.ToolbarCollapsed = false;
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            float narrow = panel.Size.Y;
+            preview.Size = size;
+            for (int i = 0; i < 3; i++) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            Check(size.X <= 700 || panel.Size.Y <= narrow, $"Toolbar keeps the narrow window's height after widening ({panel.Size.Y} > {narrow})");
             // Saved mobs are actors (same models as the simulation); entity-rendered blocks get vanilla models.
             var actors = All(preview).OfType<ObservedActors>().Single();
             Check(actors.ActorCount == entities.Count, "Missing or duplicate saved mobs");

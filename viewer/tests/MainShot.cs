@@ -35,12 +35,21 @@ public partial class MainShot : Node
                 GD.Print("SPAWN " + status.Text);
                 if (meta.Spawn is { } spawn && fields[0].Text != (spawn.X - 64).ToString()) throw new Exception("Spawn was not filled in");
             }
-            var estimate = nodes.OfType<Label>().Single(l => l.Text.Contains("個區塊 · 選區原況約需"));
+            var estimate = nodes.OfType<Label>().Single(l => l.Text.Contains("區塊，記憶體約"));
+            if (estimate.Text.Contains("建議縮小")) throw new Exception("A 64-block radius must not warn: " + estimate.Text);
             GD.Print("ESTIMATE " + estimate.Text);
             fields[0].Text = "-1000";   // a large area must warn
             fields[0].EmitSignal(LineEdit.SignalName.TextChanged, "-1000");
-            if (!estimate.Text.Contains("超過 300 個區塊")) throw new Exception("No warning for a large area: " + estimate.Text);
+            if (!estimate.Text.Contains("建議縮小範圍") || !estimate.Text.Contains("GB")) throw new Exception("No warning for a large area: " + estimate.Text);
             GD.Print("LARGE " + estimate.Text);
+            for (int i = 0; i < 4; i++) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            // Nothing may push the disclaimer at the bottom off the window, and step 「選區原況」 must show without scrolling.
+            var footer = nodes.OfType<Label>().Single(l => l.Text.StartsWith("NOT AN OFFICIAL"));
+            float height = GetViewport().GetVisibleRect().Size.Y;
+            if (footer.GetGlobalRect().End.Y > height + 1) throw new Exception($"Disclaimer pushed off screen ({footer.GetGlobalRect().End.Y} > {height})");
+            var details = nodes.OfType<RichTextLabel>().Single();
+            if (details.GetVisibleLineCount() < 1 || !details.Text.StartsWith("選好世界和範圍後，按「選區原況」")) throw new Exception("The 選區原況 step is not on the first line");
+            if (args.Length > 1) GetViewport().GetTexture().GetImage().SavePng(args[1].Replace(".png", "-large.png"));
             fields[0].Text = fields[6].Text;
             fields[0].EmitSignal(LineEdit.SignalName.TextChanged, fields[0].Text);
             for (int i = 0; i < 4; i++) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
